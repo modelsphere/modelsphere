@@ -908,6 +908,29 @@ releases:
       (printf "      image: %s" (printf "%s/autoconfig-hagate:%s" .Values.registry .Values.versions.autoconfig | quote))
       "    reload:"
       (printf "      image: %s" (printf "%s/autoconfig-reload:%s" .Values.registry .Values.versions.autoconfig | quote))
+      "nodes:"
+      "  gpus:"
+      "    - vendor: nvidia"
+      "      resource: nvidia.com/gpu"
+      "      labelKey: nvidia.com/gpu.product"
+      "    - vendor: ascend"
+      "      resource: huawei.com/Ascend910"
+      "      labelKey: accelerator/huawei-ascend910"
+      "    - vendor: ascend"
+      "      resource: volcano.sh/Ascend910B4-1"
+      "      labelKey: volcano.sh/npu-name"
+      "      products:"
+      "        - product: Ascend-910B4"
+      "          values: [Ascend910B4-1]"
+      "    - vendor: cambricon"
+      "      resource: cambricon.com/mlu"
+      "      labelKey: cambricon.com/mlu.product"
+      "    - vendor: hygon"
+      "      resource: hygon.com/dcu"
+      "      labelKey: hygon.com/dcu.product"
+      "    - vendor: amd"
+      "      resource: amd.com/gpu"
+      "      labelKey: amd.com/gpu.device-id"
     | join "\n" }}
   - name: swissd
     namespace: {{ .Values.namespaces.console }}
@@ -927,8 +950,14 @@ releases:
       # under `rewrite` the engine image mirror. swiss's image mirror
       # keeps only the last path segment (lmsysorg/sglang -> <registry>/sglang),
       # which is why offline_load.sh pushes engine images under that name too.
-      # No nodes.gpus: swissd adds the well-known entries itself, so this repo
-      # does not set the field.
+      # PUT /api/profile requires nodes.gpus ([] if none). swissd does not fill
+      # the field on submit; that only happens for a profile swissd itself
+      # writes at start, or for migrate of a stored profile that is missing or
+      # null nodes.gpus (once at process start). This hook writes the ConfigMap
+      # after swissd is already running, so the field has to be present or the
+      # first read fails. The well-known table is included (not []) because
+      # catalog-mirror sites typically have GPUs; [] would mean no GPUs and
+      # would not be migrated.
       - events: ["postsync"]
         showlogs: true
         command: "sh"
