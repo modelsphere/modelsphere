@@ -927,8 +927,8 @@ releases:
       # under `rewrite` the engine image mirror. swiss's image mirror
       # keeps only the last path segment (lmsysorg/sglang -> <registry>/sglang),
       # which is why offline_load.sh pushes engine images under that name too.
-      # No nodes.gpus: swissd adds the well-known entries itself, and swiss
-      # 0.7.2 rejects the field.
+      # No nodes.gpus: swissd adds the well-known entries itself, so this repo
+      # does not set the field.
       - events: ["postsync"]
         showlogs: true
         command: "sh"

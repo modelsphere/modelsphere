@@ -120,36 +120,36 @@ versions:
   sriovMetricsExporter: "v1.2.0"
   lws: "v0.9.0"                   # == nvidia/lws/install.sh
 
-  # openresty 0.1.28, bodylog 0.1.16 (app 0.1.15), bodylog-exporter 0.3.5 (app
-  # 0.2.12), autoconfig 0.4.3 and swiss 0.7.2 publish linux/arm64 images as well
+  # openresty 0.1.28, bodylog 0.1.19 (app 0.1.19), bodylog-exporter 0.3.8 (app
+  # 0.2.15), autoconfig 0.5.0 and swiss 0.7.4 publish linux/arm64 images as well
   # as amd64; earlier ones are amd64 only. openresty 0.1.28 / autoconfig 0.4.3 are
   # also the first that start on arm64 hosts with 64 KiB pages.
   openresty: "0.1.28"
-  bodylog: "0.1.16"
+  bodylog: "0.1.19"
   # The charts below moved their Kubernetes API groups to modelsphere.dev
   # (routing / autoscaling / inference.modelsphere.dev). A group rename is a
   # migration, not an upgrade: a cluster already running the previous versions
   # stays on them until it migrates, pinning the old versions in its own file.
-  bodylogExporter: "0.3.5"       # appVersion 0.2.12; 0.2.7 added the
+  bodylogExporter: "0.3.8"       # appVersion 0.2.15; 0.2.7 added the
                                  # finish_reason="none" bucket the
                                  # LLMSilentTruncation alert needs
-  bodylogVictorialogs: "0.1.0"
+  bodylogVictorialogs: "0.1.1"
   # The Grafana plugin for the datasource bodylog-victorialogs provisions,
   # carried as an image so the offline bundle picks it up with every other one.
   # The tag is the plugin's own version. Built by hand from
   # observability/grafana-victorialogs-plugin/ -- no release workflow, because
   # it holds nothing of ours.
   grafanaVictorialogsPlugin: "0.32.0"
-  autoconfig: "0.4.3"
+  autoconfig: "0.5.0"
   # The inference engines. They are charts of ours like any other here: a
   # `models:` entry picks WHICH engine it wants, not which version, so the repo
   # governs that the way it does for everything else. The bundle pulls both, in
   # case a site declares a model after the bundle is built -- which it will,
   # since that is the point of building one bundle for any cluster.
-  sglang: "0.8.2"
-  vllm: "0.6.2"
+  sglang: "0.9.40"
+  vllm: "0.9.11"
 
-  llmOperator: "0.5.0"
+  llmOperator: "0.5.1"
   llmslo: "0.3.1"               # 0.3.0 widened both roles to allow either API
                                 # group; 0.3.1 defaults slo-api to a 0.2.0 image
   sloApi: "0.2.1"               # 0.2.0 asks the API server which group it
@@ -160,7 +160,7 @@ versions:
   # keep this in step with the chart release there.
   console: "0.2.2"              # the first with a linux/arm64 image
   # swissd, the model deployment backend behind the portal. Same deal.
-  swiss: "0.7.2"
+  swiss: "0.7.4"
   # The in-cluster catalog and engine chart repository swissd deploys from
   # where GitHub cannot be reached (enabled.catalogMirror).
   catalogMirror: "0.2.0"

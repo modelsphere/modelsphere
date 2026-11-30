@@ -21,7 +21,7 @@ Every version and variant file is checked against the digest its index pins
 constraint in the catalog has to be met by an archive in the snapshot -- a snapshot that
 cannot deploy some model fails here, not in the room with no network.
 
-  catalog_snapshot.py <out.tar.gz> [--pin sglang=0.8.2 ...] [--charts-dir DIR]
+  catalog_snapshot.py <out.tar.gz> [--pin sglang=0.9.40 ...] [--charts-dir DIR]
                   [--models a,b --images-out FILE]
 
 --charts-dir also writes the chart archives there (the bundle's charts/, where

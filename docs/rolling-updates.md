@@ -122,7 +122,7 @@ fields are silently dropped. Apply them before upgrading the chart:
 
 | Chart | CRDs in `crds/` |
 | --- | --- |
-| autoconfig | `modelroutes.routing.modelsphere.dev` |
+| autoconfig | `modelroutes.routing.modelsphere.dev`, `apiconsumers.routing.modelsphere.dev`, `modelfleets.routing.modelsphere.dev` |
 | llm-slo-decision-gen (release `llm-slo`) | `llmslorequirements`, `jobslorequirements` |
 
 ```bash
