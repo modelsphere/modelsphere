@@ -140,7 +140,7 @@ versions:
   # observability/grafana-victorialogs-plugin/ -- no release workflow, because
   # it holds nothing of ours.
   grafanaVictorialogsPlugin: "0.32.0"
-  autoconfig: "0.5.0"
+  autoconfig: "0.5.1"
   # The inference engines. They are charts of ours like any other here: a
   # `models:` entry picks WHICH engine it wants, not which version, so the repo
   # governs that the way it does for everything else. The bundle pulls both, in
