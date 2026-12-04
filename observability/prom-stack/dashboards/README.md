@@ -19,6 +19,7 @@ stack's own dashboards; every panel reads the in-cluster Prometheus
 | `llm-obs-dashboard.json` | snapshot of `build_dash.py main`, uid `llm-obs-bodylog` -- LLM inference performance |
 | `llm-gpu-dashboard.json` | snapshot of `build_dash.py gpu`, uid `llm-gpu` -- GPU hardware |
 | `h3-dashboard.json` | snapshot of `build_dash.py h3`, uid `h3-video` -- H3 video generation, only for clusters running minimax-h3 |
+| `phanmovie-m1-dashboard.json` | snapshot of `build_dash.py phanmovie-m1`, uid `phanmovie-m1-video` -- Phanmovie M1 jobs, pools, executor GPUs and health |
 
 Every dashboard hard-codes its datasource to uid `prometheus`
 (kube-prometheus-stack's default datasource), so a cluster importing them must
@@ -68,7 +69,7 @@ delete the copy.
 ```bash
 cd observability/prom-stack
 # 1. edit dashboards/build_dash.py
-make dashboards-gen     # 2. regenerate the JSON (= python3 ./dashboards/build_dash.py, all four by default)
+make dashboards-gen     # 2. regenerate the JSON (= python3 ./dashboards/build_dash.py, all five by default)
 # 3. check it (optional; the tools live in llm-monitor's grafana/, see below)
 # 4. commit build_dash.py and the JSON together, and merge to master
 make dashboards-diff    # 5. on each cluster's jump host: which CMs would change
@@ -77,9 +78,9 @@ make dashboards         #    apply -- live in about 5 seconds
 
 `build_dash.py`:
 
-- `python3 build_dash.py` -- generate all four JSON files next to the script;
+- `python3 build_dash.py` -- generate all five JSON files next to the script;
 - `python3 build_dash.py health gpu` -- only the ones named (`main`, `health`,
-  `gpu`, `h3`; an unknown name is an error);
+  `gpu`, `h3`, `phanmovie-m1`; an unknown name is an error);
 - `python3 build_dash.py --stdout main` -- print the Grafana API POST body
   (`{"dashboard":…,"overwrite":true}`) and write no file, for a cluster still
   importing through the API rather than through ConfigMaps.
@@ -142,6 +143,10 @@ Also:
   the root.
 - `h3-dashboard.json` only has data on a cluster running minimax-h3; elsewhere
   that dashboard is empty.
+- `phanmovie-m1-dashboard.json` reads the `phanmovie_*` application metrics plus
+  kube-state-metrics. Global/shared-DB samples are deduplicated with `max` before
+  any cross-pool sum. `done` and `retained_*` are retention-window gauges, not
+  counters, so the dashboard intentionally does not use `rate`/`increase` on them.
 
 ## The `service` label has two spellings (read before editing a panel)
 

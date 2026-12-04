@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # 生成 LLM 推理的 Grafana dashboard JSON。部署的是生成出来的 JSON(kustomization.yaml 把它们做成 ConfigMap)。
 #
-#   python3 build_dash.py                 # 生成全部 4 个,写到本脚本所在目录
+#   python3 build_dash.py                 # 生成全部 5 个,写到本脚本所在目录
 #   python3 build_dash.py health gpu      # 只生成指定的
 #   python3 build_dash.py --stdout main   # 打印 Grafana API 的 POST body(给仍用 API 导入的集群),不写文件
 #
@@ -9,6 +9,7 @@
 #   health -> llm-health-dashboard.json  服务健康总览(所有服务一张表 + 副本)   uid=llm-health
 #   gpu    -> llm-gpu-dashboard.json     GPU硬件监控(DCGM 温度/显存/util/降频) uid=llm-gpu
 #   h3     -> h3-dashboard.json          H3 视频生成                           uid=h3-video
+#   phanmovie-m1 -> phanmovie-m1-dashboard.json  Phanmovie M1 视频生成        uid=phanmovie-m1-video
 import json, sys
 
 DS = {"type": "prometheus", "uid": "prometheus"}
@@ -70,6 +71,15 @@ VAR_H3_NS = {"name": "namespace", "type": "query", "datasource": DS,
                                 '{deployment=~".*minimax-h3-server-.*"}, namespace)', "refId": "ns"},
              "refresh": 2, "includeAll": True, "allValue": ".*", "multi": True,
              "current": {"text": "All", "value": "$__all"}, "sort": 1, "label": "namespace"}
+
+PHANMOVIE_NS = 'namespace=~"$namespace"'
+PHANMOVIE_DEPLOY = 'deployment=~".*phanmovie-m1-.*"'
+VAR_PHANMOVIE_NS = {"name": "namespace", "type": "query", "datasource": DS,
+                    "query": {"query": 'label_values(kube_deployment_status_replicas'
+                                           '{deployment=~".*phanmovie-m1-(msr|ti2vid)-two-stages"}, namespace)',
+                              "refId": "ns"},
+                    "refresh": 2, "includeAll": True, "allValue": ".*", "multi": True,
+                    "current": {"text": "All", "value": "$__all"}, "sort": 1, "label": "namespace"}
 
 panels, _id, _y = [], [1], [0]
 
@@ -1759,12 +1769,195 @@ def build_h3():
             "templating": {"list": [VAR_H3_NS]}, "panels": panels}
 
 
+# ══════════════════════════════════════════════════════════════════════
+# Phanmovie M1 视频生成:共享 DB 任务 / 池级队列 / Executor GPU / 副本
+#
+# 指标语义由 phanmovie_server/phanmovie_service/service.py 定义:
+#   · phanmovie_jobs / oldest_ready / retained_* / expired_execution_leases
+#     是共享 PostgreSQL 的全局值,每个 API 副本都报一次,只能 max() 去重。
+#   · pool_ready / pool_executing / gpus 是当前 pool + recipe 的值;同池副本
+#     重复,先按 service/pool/state 取 max,需要跨池合计时再对结果 sum。
+#   · done 和 retained_* 都受任务 Retention 清理影响,会下降,不是 Counter;
+#     不能用 rate()/increase() 伪造吞吐或 24h 新增量。
+# ══════════════════════════════════════════════════════════════════════
+
+def phanmovie_phase(phase):
+    """全局 phase 存量;空闲时补 0,采集目标全部消失时仍保持 No data。
+
+    phanmovie_jobs 对 0 行的 phase 不输出 series;retained_failures 则只要 API
+    存活就恒有,因此用它构造带 namespace/phase 标签的 0,而不是 vector(0)。
+    """
+    present = 'max by (namespace,phase) (phanmovie_jobs{%s,phase="%s"})' % (PHANMOVIE_NS, phase)
+    zero = ('label_replace(0 * max by (namespace) (phanmovie_retained_failures{%s}), '
+            '"phase", "%s", "", "")' % (PHANMOVIE_NS, phase))
+    return '(%s) or (%s)' % (present, zero)
+
+
+def phanmovie_status_table():
+    """工作负载状态 + 当前池队列;保留 namespace 防止同名 Deployment 跨 ns 合并。"""
+    R = 'sum by (namespace,deployment) (kube_deployment_status_replicas_ready{%s,%s})' % (
+        PHANMOVIE_NS, PHANMOVIE_DEPLOY)
+    D = 'sum by (namespace,deployment) (kube_deployment_status_replicas{%s,%s})' % (
+        PHANMOVIE_NS, PHANMOVIE_DEPLOY)
+    Z = '(0 * sum by (namespace,deployment) (%s))' % R
+    # ReplicaSet 的 pod-template-hash 使用安全字母表,并不限于十六进制。
+    POD_RE = '[a-z0-9]{8,10}-[a-z0-9]{5}'
+
+    def pool_metric(metric):
+        # 同一 Service 的所有 API Pod 读同一个 pool + recipe,先 max 去重;
+        # job 是 Service 名,而当前 chart 的 Service 与 Deployment 同名。
+        return ('(sum by (namespace,deployment) (label_replace('
+                'max by (namespace,job,pool) (%s{%s}), '
+                '"deployment", "$1", "job", "(.*)"))) '
+                'and on (namespace,deployment) (%s)') % (metric, PHANMOVIE_NS, D)
+
+    qs = [
+        (R, "就绪"),
+        (D, "期望"),
+        ('(%s > bool 0) + (%s >= bool %s)' % (R, R, D), "状态"),
+        # router 没有池指标,保持空白;全池无抓取时也是空白,不伪装成真实 0。
+        (pool_metric('phanmovie_pool_ready_jobs'), "等待执行"),
+        (pool_metric('phanmovie_pool_executing_jobs'), "正在执行"),
+        ('round(sum by (namespace,deployment) (increase(label_replace('
+         'kube_pod_container_status_restarts_total{%s,pod=~".*phanmovie-m1-.*-%s"},'
+         ' "deployment", "$1", "pod", "^(.*)-%s$")[24h:1h]))) or %s'
+         % (PHANMOVIE_NS, POD_RE, POD_RE, Z), "重启24h"),
+    ]
+    tg = [{"refId": chr(65 + i), "expr": e, "legendFormat": l, "datasource": DS,
+           "format": "table", "instant": True} for i, (e, l) in enumerate(qs)]
+    ref = {lbl: "Value #" + chr(65 + i) for i, (_, lbl) in enumerate(qs)}
+    rename = dict({v: k for k, v in ref.items()}, namespace="命名空间", deployment="工作负载")
+    cols = ["状态", "就绪", "期望", "等待执行", "正在执行", "重启24h"]
+    order = {"namespace": 0, "deployment": 1}
+    order.update({ref[c]: i + 2 for i, c in enumerate(cols)})
+    ov = [{"matcher": {"id": "byName", "options": n}, "properties": [{"id": "custom.width", "value": w}]}
+          for n, w in [("命名空间", 150), ("工作负载", 330), ("状态", 90), ("就绪", 70),
+                       ("期望", 70), ("等待执行", 90), ("正在执行", 90), ("重启24h", 90)]]
+    ov += [
+        {"matcher": {"id": "byName", "options": "状态"}, "properties": [
+            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
+            {"id": "mappings", "value": [{"type": "value", "options": {
+                "0": {"text": "DOWN", "color": "red"}, "1": {"text": "降级", "color": "orange"},
+                "2": {"text": "UP", "color": "green"}}}]},
+            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                {"color": "red", "value": None}, {"color": "orange", "value": 1},
+                {"color": "green", "value": 2}]}}]},
+        {"matcher": {"id": "byName", "options": "等待执行"}, "properties": [
+            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
+            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                {"color": "green", "value": None}, {"color": "orange", "value": 5},
+                {"color": "red", "value": 20}]}}]},
+        {"matcher": {"id": "byName", "options": "重启24h"}, "properties": [
+            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
+            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                {"color": "green", "value": None}, {"color": "orange", "value": 1},
+                {"color": "red", "value": 3}]}}]},
+    ]
+    panels.append({"type": "table", "id": nid(), "title": "当前状态", "datasource": DS,
+                   "description": "每个工作负载一行。状态:UP(就绪≥期望)/降级(有就绪但不足期望)/DOWN。"
+                                  "等待执行和正在执行只统计当前 pool + recipe;同一池多个 API 副本先取 max 去重。"
+                                  "router 没有池级业务指标,两列空白属正常;池级指标未被采集时也显示空白,不伪装成 0。"
+                                  "重启24h 包含 server 和 executor 容器。",
+                   "gridPos": {"h": 8, "w": 24, "x": 0, "y": _y[0]}, "targets": tg,
+                   "fieldConfig": {"defaults": {"custom": {"align": "auto"}}, "overrides": ov},
+                   "transformations": [{"id": "merge", "options": {}},
+                       {"id": "organize", "options": {"excludeByName": {"Time": True},
+                                                      "renameByName": rename, "indexByName": order}}],
+                   "options": {"showHeader": True, "cellHeight": "sm",
+                               "sortBy": [{"displayName": "工作负载"}]}})
+    _y[0] += 8
+
+
+def build_phanmovie_m1():
+    reset()
+
+    row("当前状态")
+    phanmovie_status_table()
+
+    row("任务与队列")
+    ts("全局活跃任务(按阶段)",
+       [(phanmovie_phase(p), "{{namespace}} {{phase}}") for p in ("prepare", "ready", "execute")],
+       w=8, stacking=True, minv=0,
+       desc="共享 PostgreSQL 中 prepare/ready/execute 的当前任务数,覆盖所有池和 recipe;"
+            "同一批全局值由各 API 副本重复上报,因此按 phase 取 max,禁止按 Pod/Job 求和。"
+            "某阶段没有任务时应用不输出该 series,这里借恒存在的 retained_failures 补 0;"
+            "采集全部中断时仍是 No data。done 和 purge 不属于活跃任务,不画在这里。")
+    ts("各池等待 / 执行(当前 recipe)",
+       [('max by (namespace,service,pool) (phanmovie_pool_ready_jobs{%s})' % PHANMOVIE_NS,
+         "{{service}} {{pool}} 等待"),
+        ('max by (namespace,service,pool) (phanmovie_pool_executing_jobs{%s})' % PHANMOVIE_NS,
+         "{{service}} {{pool}} 执行")],
+       w=8, x=8, stacking=True, minv=0,
+       desc="每条线先在同 pool + Service 的 API 副本间取 max 去重。等待=ready,执行=execute。"
+            "只统计当前 recipe;全局活跃任务还包含其他 recipe,所以两图口径不同,不能直接相减。"
+            "改变权重或 RECIPE_REVISION 后,新旧 recipe 的队列互不可见。")
+    ts("最老等待任务年龄(全局)",
+       [('max by (namespace) (phanmovie_oldest_ready_seconds{%s})' % PHANMOVIE_NS,
+         "{{namespace}} 最老 ready")],
+       unit="s", w=8, x=16, minv=0,
+       desc="共享 DB 所有 recipe 中,最老 ready 任务从创建到现在的秒数,不是单池指标。"
+            "没有 ready 任务时应用上报 0;0 也可能表示任务刚进入 ready,判断积压需结合各池等待数。")
+    _y[0] += 8
+
+    row("保留任务与异常")
+    ts("保留的已完成任务(非吞吐)",
+       [(phanmovie_phase("done"), "{{namespace}} done")], w=8, minv=0,
+       desc="共享 DB 当前保留的 done 任务数。任务默认从创建起保留 24h,到期后依 done → purge → DELETE 清理,"
+            "所以曲线会下降。这不是累计 Counter,不能用 rate/increase 计算完成吞吐;此处只展示原始存量。")
+    ts("保留任务中的失败 / 接管 / 额外重投",
+       [('max by (namespace) (phanmovie_retained_failures{%s})' % PHANMOVIE_NS, "{{namespace}} 失败"),
+        ('max by (namespace) (phanmovie_retained_takeovers{%s})' % PHANMOVIE_NS, "{{namespace}} 接管"),
+        ('max by (namespace) (phanmovie_retained_resubmissions{%s})' % PHANMOVIE_NS, "{{namespace}} 额外重投")],
+       w=8, x=8, minv=0,
+       overrides=[{"matcher": {"id": "byRegexp", "options": ".* 失败$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]},
+                  {"matcher": {"id": "byRegexp", "options": ".* 接管$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]},
+                  {"matcher": {"id": "byRegexp", "options": ".* 额外重投$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]}],
+       desc="都是对当前保留任务的汇总:失败数、租约接管次数、首次提交之外的额外提交次数。"
+            "任务清理后这些值会下降,因此不使用 rate/increase,也不命名为 24h 新增;下降可能只是 Retention 生效。")
+    ts("当前过期执行租约",
+       [('max by (namespace) (phanmovie_expired_execution_leases{%s})' % PHANMOVIE_NS, "{{namespace}} 过期租约")],
+       w=8, x=16, minv=0,
+       desc="共享 DB 中 phase=execute 且 lease 已过期的当前任务数,持续大于 0 表示执行无人续租且尚未被接管。"
+            "调度循环中的短暂过期可能出现,持续存在才需要排查;不要与保留任务中的历史接管次数混淆。")
+    _y[0] += 8
+
+    row("Executor 与副本")
+    ts("Executor 管辖 GPU 状态(非利用率)",
+       [('max by (namespace,service,state) (phanmovie_gpus{%s})' % PHANMOVIE_NS,
+         "{{service}} {{state}}")], w=16, stacking=True, minv=0,
+       overrides=[{"matcher": {"id": "byRegexp", "options": ".* idle$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
+                  {"matcher": {"id": "byRegexp", "options": ".* busy$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]},
+                  {"matcher": {"id": "byRegexp", "options": ".* dead$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]}],
+       desc="按 Service 区分池,同池 API 副本先取 max 去重。busy/idle 表示 Executor 是否正忙,dead 表示心跳超过 30s "
+            "或未就绪;一个 Executor 忙时其两张卡都计为 busy。这里不是 DCGM 的 SM 利用率、温度或显存,"
+            "只统计当前 pool + recipe 且最近 5 分钟有心跳的 Executor。")
+    ts("副本数(期望 / 就绪)",
+       [('kube_deployment_status_replicas{%s,%s}' % (PHANMOVIE_NS, PHANMOVIE_DEPLOY), "{{deployment}} 期望"),
+        ('kube_deployment_status_replicas_ready{%s,%s}' % (PHANMOVIE_NS, PHANMOVIE_DEPLOY), "{{deployment}} 就绪")],
+       w=8, x=16, minv=0,
+       desc="来自 kube-state-metrics。就绪 < 期望 = 正在滚动或有副本未就绪;Pod 包含 server 和 executor 两个容器,"
+            "任一容器未就绪都不会计入。滚动更新 maxSurge 时就绪数可能短暂高于期望。")
+    _y[0] += 8
+
+    return {"uid": "phanmovie-m1-video", "title": "Phanmovie M1 视频生成",
+            "tags": ["phanmovie", "video", "m1"], "timezone": "browser", "schemaVersion": 42,
+            "refresh": "30s", "time": {"from": "now-6h", "to": "now"}, "graphTooltip": 2,
+            "templating": {"list": [VAR_PHANMOVIE_NS]}, "panels": panels}
+
+
 # 参数名 -> (生成函数, 快照文件名)。文件名是 kustomization.yaml 里引用的名字,改名要两边一起改。
 TARGETS = {
     "main": (build_main, "llm-obs-dashboard.json"),
     "health": (build_health, "llm-health-dashboard.json"),
     "gpu": (build_gpu, "llm-gpu-dashboard.json"),
     "h3": (build_h3, "h3-dashboard.json"),
+    "phanmovie-m1": (build_phanmovie_m1, "phanmovie-m1-dashboard.json"),
 }
 
 
