@@ -61,7 +61,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "每个工作负载一行。状态:UP(就绪≥期望)/降级(有就绪但不足期望)/DOWN。等待执行和正在执行只统计当前 pool + recipe;同一池多个 API 副本先取 max 去重。router 没有池级业务指标,两列空白属正常;池级指标未被采集时也显示空白,不伪装成 0。重启24h 包含 server 和 executor 容器。",
+      "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;正在执行=execute,积压=ready+execute,均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。router 没有池级业务指标,正在执行和积压空白属正常;采集缺失时也不伪装成 0。错误24h 暂显示 —:retained_failures 是受清理影响的存量,不能还原 24h 失败事件数,需应用提供持久化完成事件 Counter。重启24h 包含 server 和 executor 容器。",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -104,17 +104,6 @@
         },
         {
           "refId": "D",
-          "expr": "(sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_ready_jobs{namespace=~\"$namespace\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))",
-          "legendFormat": "等待执行",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "format": "table",
-          "instant": true
-        },
-        {
-          "refId": "E",
           "expr": "(sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_executing_jobs{namespace=~\"$namespace\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))",
           "legendFormat": "正在执行",
           "datasource": {
@@ -125,7 +114,29 @@
           "instant": true
         },
         {
+          "refId": "E",
+          "expr": "(((sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_ready_jobs{namespace=~\"$namespace\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))) + on (namespace,deployment) ((sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_executing_jobs{namespace=~\"$namespace\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))))",
+          "legendFormat": "积压",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "format": "table",
+          "instant": true
+        },
+        {
           "refId": "F",
+          "expr": "(0 * (sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"})))",
+          "legendFormat": "错误24h",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "G",
           "expr": "round(sum by (namespace,deployment) (increase(label_replace(kube_pod_container_status_restarts_total{namespace=~\"$namespace\",pod=~\".*phanmovie-m1-.*-[a-z0-9]{8,10}-[a-z0-9]{5}\"}, \"deployment\", \"$1\", \"pod\", \"^(.*)-[a-z0-9]{8,10}-[a-z0-9]{5}$\")[24h:1h]))) or (0 * sum by (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"})))",
           "legendFormat": "重启24h",
           "datasource": {
@@ -143,18 +154,6 @@
           }
         },
         "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "命名空间"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 150
-              }
-            ]
-          },
           {
             "matcher": {
               "id": "byName",
@@ -206,7 +205,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "等待执行"
+              "options": "正在执行"
             },
             "properties": [
               {
@@ -218,7 +217,19 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "正在执行"
+              "options": "积压"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "错误24h"
             },
             "properties": [
               {
@@ -298,7 +309,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "等待执行"
+              "options": "积压"
             },
             "properties": [
               {
@@ -326,6 +337,28 @@
                     }
                   ]
                 }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "错误24h"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "—",
+                        "color": "gray"
+                      }
+                    }
+                  }
+                ]
               }
             ]
           },
@@ -374,27 +407,28 @@
           "id": "organize",
           "options": {
             "excludeByName": {
-              "Time": true
+              "Time": true,
+              "namespace": true
             },
             "renameByName": {
               "Value #A": "就绪",
               "Value #B": "期望",
               "Value #C": "状态",
-              "Value #D": "等待执行",
-              "Value #E": "正在执行",
-              "Value #F": "重启24h",
-              "namespace": "命名空间",
+              "Value #D": "正在执行",
+              "Value #E": "积压",
+              "Value #F": "错误24h",
+              "Value #G": "重启24h",
               "deployment": "工作负载"
             },
             "indexByName": {
-              "namespace": 0,
-              "deployment": 1,
-              "Value #C": 2,
-              "Value #A": 3,
-              "Value #B": 4,
-              "Value #D": 5,
-              "Value #E": 6,
-              "Value #F": 7
+              "deployment": 0,
+              "Value #C": 1,
+              "Value #A": 2,
+              "Value #B": 3,
+              "Value #D": 4,
+              "Value #E": 5,
+              "Value #F": 6,
+              "Value #G": 7
             }
           }
         }
@@ -412,7 +446,7 @@
     {
       "type": "row",
       "id": 4,
-      "title": "任务与队列",
+      "title": "积压与吞吐",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -424,12 +458,12 @@
     {
       "type": "timeseries",
       "id": 5,
-      "title": "全局活跃任务(按阶段)",
+      "title": "积压任务(按能力池 × 状态)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "共享 PostgreSQL 中 prepare/ready/execute 的当前任务数,覆盖所有池和 recipe;同一批全局值由各 API 副本重复上报,因此按 phase 取 max,禁止按 Pod/Job 求和。某阶段没有任务时应用不输出该 series,这里借恒存在的 retained_failures 补 0;采集全部中断时仍是 No data。done 和 purge 不属于活跃任务,不画在这里。",
+      "description": "与 H3 的 queued/running 对齐:ready 表示等待 Executor,execute 表示正在执行,堆叠顶端是该 recipe 的总积压(ready+execute)。同 pool + Service 的 API 副本先取 max 去重。这里只统计当前 recipe;改变权重或 RECIPE_REVISION 后,新旧 recipe 的队列互不可见。",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -439,8 +473,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max by (namespace,phase) (phanmovie_jobs{namespace=~\"$namespace\",phase=\"prepare\"})) or (label_replace(0 * max by (namespace) (phanmovie_retained_failures{namespace=~\"$namespace\"}), \"phase\", \"prepare\", \"\", \"\"))",
-          "legendFormat": "{{namespace}} {{phase}}",
+          "expr": "max by (namespace,service,pool) (phanmovie_pool_ready_jobs{namespace=~\"$namespace\"})",
+          "legendFormat": "{{namespace}} {{pool}} ready",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -448,17 +482,8 @@
         },
         {
           "refId": "B",
-          "expr": "(max by (namespace,phase) (phanmovie_jobs{namespace=~\"$namespace\",phase=\"ready\"})) or (label_replace(0 * max by (namespace) (phanmovie_retained_failures{namespace=~\"$namespace\"}), \"phase\", \"ready\", \"\", \"\"))",
-          "legendFormat": "{{namespace}} {{phase}}",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "C",
-          "expr": "(max by (namespace,phase) (phanmovie_jobs{namespace=~\"$namespace\",phase=\"execute\"})) or (label_replace(0 * max by (namespace) (phanmovie_retained_failures{namespace=~\"$namespace\"}), \"phase\", \"execute\", \"\", \"\"))",
-          "legendFormat": "{{namespace}} {{phase}}",
+          "expr": "max by (namespace,service,pool) (phanmovie_pool_executing_jobs{namespace=~\"$namespace\"})",
+          "legendFormat": "{{namespace}} {{pool}} execute",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -496,12 +521,12 @@
     {
       "type": "timeseries",
       "id": 6,
-      "title": "各池等待 / 执行(当前 recipe)",
+      "title": "保留的已完成任务(非吞吐)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "每条线先在同 pool + Service 的 API 副本间取 max 去重。等待=ready,执行=execute。只统计当前 recipe;全局活跃任务还包含其他 recipe,所以两图口径不同,不能直接相减。改变权重或 RECIPE_REVISION 后,新旧 recipe 的队列互不可见。",
+      "description": "共享 DB 当前保留的 done 任务数。任务默认从创建起保留 24h,到期后依 done → purge → DELETE 清理,所以曲线会下降。这不是累计 Counter,不能用 rate/increase 计算完成吞吐;此处只展示原始存量,待应用提供持久化完成事件 Counter 后再对齐 H3 的每 10 分钟完成量和历史累计。",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -511,17 +536,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (namespace,service,pool) (phanmovie_pool_ready_jobs{namespace=~\"$namespace\"})",
-          "legendFormat": "{{service}} {{pool}} 等待",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "max by (namespace,service,pool) (phanmovie_pool_executing_jobs{namespace=~\"$namespace\"})",
-          "legendFormat": "{{service}} {{pool}} 执行",
+          "expr": "(max by (namespace,phase) (phanmovie_jobs{namespace=~\"$namespace\",phase=\"done\"})) or (label_replace(0 * max by (namespace) (phanmovie_retained_failures{namespace=~\"$namespace\"}), \"phase\", \"done\", \"\", \"\"))",
+          "legendFormat": "{{namespace}} done",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -535,10 +551,7 @@
             "drawStyle": "line",
             "fillOpacity": 12,
             "showPoints": "never",
-            "lineWidth": 1,
-            "stacking": {
-              "mode": "normal"
-            }
+            "lineWidth": 1
           },
           "min": 0
         },
@@ -559,12 +572,12 @@
     {
       "type": "timeseries",
       "id": 7,
-      "title": "最老等待任务年龄(全局)",
+      "title": "最老任务年龄(全局 ready)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "共享 DB 所有 recipe 中,最老 ready 任务从创建到现在的秒数,不是单池指标。没有 ready 任务时应用上报 0;0 也可能表示任务刚进入 ready,判断积压需结合各池等待数。",
+      "description": "对应 H3 的最老排队年龄,但这里是共享 DB 所有 recipe 的全局 ready 任务年龄,不是单池指标。没有 ready 任务时应用上报 0;0 也可能表示任务刚进入 ready。当前没有最老 execute 年龄指标。",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -610,7 +623,7 @@
     {
       "type": "row",
       "id": 8,
-      "title": "保留任务与异常",
+      "title": "运行与健康",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -622,246 +635,17 @@
     {
       "type": "timeseries",
       "id": 9,
-      "title": "保留的已完成任务(非吞吐)",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "description": "共享 DB 当前保留的 done 任务数。任务默认从创建起保留 24h,到期后依 done → purge → DELETE 清理,所以曲线会下降。这不是累计 Counter,不能用 rate/increase 计算完成吞吐;此处只展示原始存量。",
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 19
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "(max by (namespace,phase) (phanmovie_jobs{namespace=~\"$namespace\",phase=\"done\"})) or (label_replace(0 * max by (namespace) (phanmovie_retained_failures{namespace=~\"$namespace\"}), \"phase\", \"done\", \"\", \"\"))",
-          "legendFormat": "{{namespace}} done",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "lineWidth": 1
-          },
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "id": 10,
-      "title": "保留任务中的失败 / 接管 / 额外重投",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "description": "都是对当前保留任务的汇总:失败数、租约接管次数、首次提交之外的额外提交次数。任务清理后这些值会下降,因此不使用 rate/increase,也不命名为 24h 新增;下降可能只是 Retention 生效。",
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 19
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "max by (namespace) (phanmovie_retained_failures{namespace=~\"$namespace\"})",
-          "legendFormat": "{{namespace}} 失败",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "B",
-          "expr": "max by (namespace) (phanmovie_retained_takeovers{namespace=~\"$namespace\"})",
-          "legendFormat": "{{namespace}} 接管",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "C",
-          "expr": "max by (namespace) (phanmovie_retained_resubmissions{namespace=~\"$namespace\"})",
-          "legendFormat": "{{namespace}} 额外重投",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "lineWidth": 1
-          },
-          "min": 0
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": ".* 失败$"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "red"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": ".* 接管$"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "orange"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": ".* 额外重投$"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "purple"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "timeseries",
-      "id": 11,
-      "title": "当前过期执行租约",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "description": "共享 DB 中 phase=execute 且 lease 已过期的当前任务数,持续大于 0 表示执行无人续租且尚未被接管。调度循环中的短暂过期可能出现,持续存在才需要排查;不要与保留任务中的历史接管次数混淆。",
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 19
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "expr": "max by (namespace) (phanmovie_expired_execution_leases{namespace=~\"$namespace\"})",
-          "legendFormat": "{{namespace}} 过期租约",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 12,
-            "showPoints": "never",
-            "lineWidth": 1
-          },
-          "min": 0
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      }
-    },
-    {
-      "type": "row",
-      "id": 12,
-      "title": "Executor 与副本",
-      "collapsed": false,
-      "gridPos": {
-        "h": 1,
-        "w": 24,
-        "x": 0,
-        "y": 27
-      }
-    },
-    {
-      "type": "timeseries",
-      "id": 13,
       "title": "Executor 管辖 GPU 状态(非利用率)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "按 Service 区分池,同池 API 副本先取 max 去重。busy/idle 表示 Executor 是否正忙,dead 表示心跳超过 30s 或未就绪;一个 Executor 忙时其两张卡都计为 busy。这里不是 DCGM 的 SM 利用率、温度或显存,只统计当前 pool + recipe 且最近 5 分钟有心跳的 Executor。",
+      "description": "现有指标没有每 Executor Pod 的任务数,因此这里不伪造 H3 的各副本任务面板。按 Service 区分池,同池 API 副本先取 max 去重。busy/idle 表示 Executor 是否正忙,dead 表示心跳超过 30s 或未就绪;一个 Executor 忙时其两张卡都计为 busy。这里不是 DCGM 硬件利用率。",
       "gridPos": {
         "h": 8,
-        "w": 16,
+        "w": 8,
         "x": 0,
-        "y": 28
+        "y": 19
       },
       "targets": [
         {
@@ -950,7 +734,7 @@
     },
     {
       "type": "timeseries",
-      "id": 14,
+      "id": 10,
       "title": "副本数(期望 / 就绪)",
       "datasource": {
         "type": "prometheus",
@@ -960,8 +744,8 @@
       "gridPos": {
         "h": 8,
         "w": 8,
-        "x": 16,
-        "y": 28
+        "x": 8,
+        "y": 19
       },
       "targets": [
         {
@@ -1007,6 +791,267 @@
           "sort": "desc"
         }
       }
+    },
+    {
+      "type": "timeseries",
+      "id": 11,
+      "title": "异常(任务 / Executor)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "等待接管=共享 DB 中 phase=execute 且 lease 已过期的当前任务数,持续大于 0 才需要排查。失联/未就绪 GPU=各 Service 的 dead GPU 先去重再跨池求和;dead 表示心跳超过 30s 或 Executor 未就绪。保留任务中的历史接管次数不在此图,避免把历史累计值误读成当前异常。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 19
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (namespace) (phanmovie_expired_execution_leases{namespace=~\"$namespace\"})",
+          "legendFormat": "{{namespace}} 等待接管(过期租约)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (namespace,state) (max by (namespace,service,state) (phanmovie_gpus{namespace=~\"$namespace\",state=\"dead\"}))",
+          "legendFormat": "{{namespace}} 失联/未就绪 GPU",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 14,
+      "title": "补充:共享 DB 全局指标(非 H3 同口径)",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 27
+      },
+      "panels": [
+        {
+          "type": "timeseries",
+          "id": 12,
+          "title": "全局活跃任务(按阶段)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "共享 PostgreSQL 中 prepare/ready/execute 的当前任务数,覆盖所有池和 recipe;同一批全局值由各 API 副本重复上报,因此按 phase 取 max,禁止按 Pod/Job 求和。某阶段没有任务时应用不输出该 series,这里借恒存在的 retained_failures 补 0;采集全部中断时仍是 No data。done 和 purge 不属于活跃任务,不画在这里。",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 28
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "(max by (namespace,phase) (phanmovie_jobs{namespace=~\"$namespace\",phase=\"prepare\"})) or (label_replace(0 * max by (namespace) (phanmovie_retained_failures{namespace=~\"$namespace\"}), \"phase\", \"prepare\", \"\", \"\"))",
+              "legendFormat": "{{namespace}} {{phase}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "(max by (namespace,phase) (phanmovie_jobs{namespace=~\"$namespace\",phase=\"ready\"})) or (label_replace(0 * max by (namespace) (phanmovie_retained_failures{namespace=~\"$namespace\"}), \"phase\", \"ready\", \"\", \"\"))",
+              "legendFormat": "{{namespace}} {{phase}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "C",
+              "expr": "(max by (namespace,phase) (phanmovie_jobs{namespace=~\"$namespace\",phase=\"execute\"})) or (label_replace(0 * max by (namespace) (phanmovie_retained_failures{namespace=~\"$namespace\"}), \"phase\", \"execute\", \"\", \"\"))",
+              "legendFormat": "{{namespace}} {{phase}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "lineWidth": 1,
+                "stacking": {
+                  "mode": "normal"
+                }
+              },
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "type": "timeseries",
+          "id": 13,
+          "title": "保留任务中的失败 / 接管 / 额外重投",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "都是对当前保留任务的汇总:失败数、租约接管次数、首次提交之外的额外提交次数。任务清理后这些值会下降,因此不使用 rate/increase,也不命名为 24h 新增;下降可能只是 Retention 生效。",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 28
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (namespace) (phanmovie_retained_failures{namespace=~\"$namespace\"})",
+              "legendFormat": "{{namespace}} 失败",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "max by (namespace) (phanmovie_retained_takeovers{namespace=~\"$namespace\"})",
+              "legendFormat": "{{namespace}} 接管",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "C",
+              "expr": "max by (namespace) (phanmovie_retained_resubmissions{namespace=~\"$namespace\"})",
+              "legendFormat": "{{namespace}} 额外重投",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "min": 0
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": ".* 失败$"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "red"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": ".* 接管$"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "orange"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": ".* 额外重投$"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "purple"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        }
+      ]
     }
   ]
 }

@@ -144,9 +144,12 @@ Also:
 - `h3-dashboard.json` only has data on a cluster running minimax-h3; elsewhere
   that dashboard is empty.
 - `phanmovie-m1-dashboard.json` reads the `phanmovie_*` application metrics plus
-  kube-state-metrics. Global/shared-DB samples are deduplicated with `max` before
-  any cross-pool sum. `done` and `retained_*` are retention-window gauges, not
-  counters, so the dashboard intentionally does not use `rate`/`increase` on them.
+  kube-state-metrics. Its primary layout follows H3 (`当前状态` / `积压与吞吐` /
+  `运行与健康`), with backlog defined as `ready + execute`. Global/shared-DB
+  samples are deduplicated with `max` before any cross-pool sum. `done` and
+  `retained_*` are retention-window gauges, not counters: `错误24h` therefore
+  displays `—`, the completed-jobs panel shows retained stock rather than
+  throughput, and supplemental global metrics live in a collapsed row.
 
 ## The `service` label has two spellings (read before editing a panel)
 
