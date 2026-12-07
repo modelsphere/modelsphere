@@ -1780,7 +1780,10 @@ def build_h3():
 #   · done 和 retained_* 都受任务 Retention 清理影响,会下降,不是 Counter;
 #     不能用 rate()/increase() 伪造吞吐或 24h 新增量。
 #   · jobs_submitted_total / jobs_finished_total{status} 是 pm_job_totals 持久化的
-#     数据库级 Counter,跨副本取 max;它们没有 pool 标签,只能统计全库任务量。
+#     数据库级 Counter,跨副本取 max,只能统计全库任务量。
+#   · pool_jobs_submitted_total / pool_jobs_finished_total{pool,status} 按 workflow_name
+#     持久化累计,跨 recipe 合并;pool_completed_24h 才是按 finished_at 统计的滚动
+#     24h Gauge,不能用 offset 或 increase 再计算。
 # ══════════════════════════════════════════════════════════════════════
 
 def phanmovie_phase(phase):
@@ -1796,8 +1799,8 @@ def phanmovie_phase(phase):
 
 
 def phanmovie_counter_delta(metric, status=None):
-    """数据库持久 Counter 在所选时间范围内的增量(max 合并同库副本)。"""
-    dims = "namespace" + (",status" if status else "")
+    """分池持久 Counter 在所选时间范围内的增量(max 合并同池副本)。"""
+    dims = "namespace,pool" + (",status" if status else "")
     labels = PHANMOVIE_NS + (',status="%s"' % status if status else "")
     current = 'max by (%s) (%s{%s})' % (dims, metric, labels)
     initial = 'max by (%s) (%s{%s} offset $__range)' % (dims, metric, labels)
@@ -1806,15 +1809,15 @@ def phanmovie_counter_delta(metric, status=None):
 
 def phanmovie_stat(title, metric, status, color, x, desc):
     """Instant Stat:区间末尾值 - 区间末尾前 $__range 的值。"""
-    detail = ("取共享数据库持久 Counter 在区间首尾的差值,同一任务库的多个 API 副本用 max 合并。"
-              "区间起点必须已有新指标样本;计数从数据库升级开始,升级前历史不回填,"
+    detail = ("取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。"
+              "区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,"
               "两端边界受默认 30s 采集间隔影响。") + desc
     panels.append({
         "type": "stat", "id": nid(), "title": title, "datasource": DS,
         "description": detail,
         "gridPos": {"h": 4, "w": 8, "x": x, "y": _y[0]},
         "targets": [{"refId": "A", "expr": phanmovie_counter_delta(metric, status),
-                     "legendFormat": "{{status}}" if status else title,
+                     "legendFormat": "{{pool}} / {{status}}" if status else "{{pool}}",
                      "datasource": DS, "instant": True}],
         "fieldConfig": {
             "defaults": {"unit": "short", "decimals": 0,
@@ -1836,13 +1839,14 @@ def phanmovie_status_table():
     # ReplicaSet 的 pod-template-hash 使用安全字母表,并不限于十六进制。
     POD_RE = '[a-z0-9]{8,10}-[a-z0-9]{5}'
 
-    def pool_metric(metric):
-        # 同一 Service 的所有 API Pod 读同一个 pool + recipe,先 max 去重;
+    def pool_metric(metric, extra_labels=""):
+        # 同一 Service 的 API Pod 重复上报同一池指标,先按 job/pool 取 max 去重;
         # job 是 Service 名,而当前 chart 的 Service 与 Deployment 同名。
+        # 队列指标分 recipe,任务量指标跨 recipe;这里只负责各指标已有的 pool/job 关联。
         return ('(sum by (namespace,deployment) (label_replace('
-                'max by (namespace,job,pool) (%s{%s}), '
+                'max by (namespace,job,pool) (%s{%s%s}), '
                 '"deployment", "$1", "job", "(.*)"))) '
-                'and on (namespace,deployment) (%s)') % (metric, PHANMOVIE_NS, D)
+                'and on (namespace,deployment) (%s)') % (metric, PHANMOVIE_NS, extra_labels, D)
 
     executing = pool_metric('phanmovie_pool_executing_jobs')
     # 与 H3 一致:积压 = queued + running；Phanmovie 对应 ready + execute。
@@ -1855,9 +1859,9 @@ def phanmovie_status_table():
         # router 没有池指标,保持空白;全池无抓取时也是空白,不伪装成真实 0。
         (executing, "正在执行"),
         (backlog, "积压"),
-        # 保留布局但明确标为 —:新完成 Counter 只有全局 status,没有 pool/deployment,
-        # 真实全局失败数在下方 Stat 展示,不能把同一失败数重复填入 msr/ti2vid 两行。
-        ('(0 * (%s))' % R, "错误24h"),
+        # 直接读取各池滚动 24h Gauge(按 finished_at),不是 Counter 差值。
+        # 新指标有 pool 标签,通过 job → Deployment 对齐 msr/ti2vid;router 无此指标。
+        (pool_metric('phanmovie_pool_completed_24h', ',status="failed"'), "错误24h"),
         ('round(sum by (namespace,deployment) (increase(label_replace('
          'kube_pod_container_status_restarts_total{%s,pod=~".*phanmovie-m1-.*-%s"},'
          ' "deployment", "$1", "pod", "^(.*)-%s$")[24h:1h]))) or %s'
@@ -1888,8 +1892,10 @@ def phanmovie_status_table():
                 {"color": "green", "value": None}, {"color": "orange", "value": 5},
                 {"color": "red", "value": 20}]}}]},
         {"matcher": {"id": "byName", "options": "错误24h"}, "properties": [
-            {"id": "mappings", "value": [{"type": "value", "options": {
-                "0": {"text": "—", "color": "gray"}}}]}]},
+            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
+            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                {"color": "green", "value": None}, {"color": "orange", "value": 1},
+                {"color": "red", "value": 5}]}}]},
         {"matcher": {"id": "byName", "options": "重启24h"}, "properties": [
             {"id": "custom.cellOptions", "value": {"type": "color-background"}},
             {"id": "thresholds", "value": {"mode": "absolute", "steps": [
@@ -1899,9 +1905,9 @@ def phanmovie_status_table():
     panels.append({"type": "table", "id": nid(), "title": "当前状态", "datasource": DS,
                    "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;"
                                   "正在执行=execute,积压=ready+execute,均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。"
-                                  "router 没有池级业务指标,正在执行和积压空白属正常;采集缺失时也不伪装成 0。"
-                                  "错误24h 暂显示 —:完成 Counter 只有全局 status、没有 pool/deployment,"
-                                  "真实全局失败数见下方任务量 Stat,不能重复填入各池行。"
+                                  "错误24h=按 finished_at 统计的各池滚动最近 24h 失败数(含预处理失败),固定窗口,"
+                                  "不随 Grafana 时间范围变化;首次升级仅从仍保留的任务补入最近一天终态记录。"
+                                  "router 没有池级业务指标,业务列空白属正常;采集缺失时也不伪装成 0。"
                                   "重启24h 包含 server 和 executor 容器。",
                    "gridPos": {"h": 8, "w": 24, "x": 0, "y": _y[0]}, "targets": tg,
                    "fieldConfig": {"defaults": {"custom": {"align": "auto"}}, "overrides": ov},
@@ -1945,12 +1951,12 @@ def build_phanmovie_m1():
     phanmovie_status_table()
 
     row("任务量(随所选时间范围)")
-    phanmovie_stat("提交数", "phanmovie_jobs_submitted_total", None, "blue", 0,
-                   "只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。")
-    phanmovie_stat("成功数", "phanmovie_jobs_finished_total", "succeeded", "green", 8,
-                   "统计已完成、指标标记 status=succeeded 的任务;较早提交的任务在当前区间完成也计入。")
-    phanmovie_stat("失败数", "phanmovie_jobs_finished_total", "failed", "red", 16,
-                   "统计进入 failed 终态的任务,包含预处理失败;这是全库值,不能按 Pool 拆分。")
+    phanmovie_stat("提交数", "phanmovie_pool_jobs_submitted_total", None, "blue", 0,
+                   "按 workflow_name 分池,只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。")
+    phanmovie_stat("成功数", "phanmovie_pool_jobs_finished_total", "succeeded", "green", 8,
+                   "按池统计已完成、指标标记 status=succeeded 的任务;较早提交的任务在当前区间完成也计入。")
+    phanmovie_stat("失败数", "phanmovie_pool_jobs_finished_total", "failed", "red", 16,
+                   "按池统计进入 failed 终态的任务,包含预处理失败;分池累计值跨 recipe 合并。")
     _y[0] += 4
 
     row("积压与吞吐")

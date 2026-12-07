@@ -61,7 +61,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;正在执行=execute,积压=ready+execute,均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。router 没有池级业务指标,正在执行和积压空白属正常;采集缺失时也不伪装成 0。错误24h 暂显示 —:完成 Counter 只有全局 status、没有 pool/deployment,真实全局失败数见下方任务量 Stat,不能重复填入各池行。重启24h 包含 server 和 executor 容器。",
+      "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;正在执行=execute,积压=ready+execute,均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。错误24h=按 finished_at 统计的各池滚动最近 24h 失败数(含预处理失败),固定窗口,不随 Grafana 时间范围变化;首次升级仅从仍保留的任务补入最近一天终态记录。router 没有池级业务指标,业务列空白属正常;采集缺失时也不伪装成 0。重启24h 包含 server 和 executor 容器。",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -126,7 +126,7 @@
         },
         {
           "refId": "F",
-          "expr": "(0 * (sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"})))",
+          "expr": "(sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_completed_24h{namespace=~\"$namespace\",status=\"failed\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))",
           "legendFormat": "错误24h",
           "datasource": {
             "type": "prometheus",
@@ -347,18 +347,30 @@
             },
             "properties": [
               {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "value",
-                    "options": {
-                      "0": {
-                        "text": "—",
-                        "color": "gray"
-                      }
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    },
+                    {
+                      "color": "red",
+                      "value": 5
                     }
-                  }
-                ]
+                  ]
+                }
               }
             ]
           },
@@ -463,7 +475,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "取共享数据库持久 Counter 在区间首尾的差值,同一任务库的多个 API 副本用 max 合并。区间起点必须已有新指标样本;计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。",
+      "description": "取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。按 workflow_name 分池,只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。",
       "gridPos": {
         "h": 4,
         "w": 8,
@@ -473,8 +485,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max by (namespace) (phanmovie_jobs_submitted_total{namespace=~\"$namespace\"}))\n  - (max by (namespace) (phanmovie_jobs_submitted_total{namespace=~\"$namespace\"} offset $__range))",
-          "legendFormat": "提交数",
+          "expr": "(max by (namespace,pool) (phanmovie_pool_jobs_submitted_total{namespace=~\"$namespace\"}))\n  - (max by (namespace,pool) (phanmovie_pool_jobs_submitted_total{namespace=~\"$namespace\"} offset $__range))",
+          "legendFormat": "{{pool}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -516,7 +528,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "取共享数据库持久 Counter 在区间首尾的差值,同一任务库的多个 API 副本用 max 合并。区间起点必须已有新指标样本;计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。统计已完成、指标标记 status=succeeded 的任务;较早提交的任务在当前区间完成也计入。",
+      "description": "取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。按池统计已完成、指标标记 status=succeeded 的任务;较早提交的任务在当前区间完成也计入。",
       "gridPos": {
         "h": 4,
         "w": 8,
@@ -526,8 +538,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max by (namespace,status) (phanmovie_jobs_finished_total{namespace=~\"$namespace\",status=\"succeeded\"}))\n  - (max by (namespace,status) (phanmovie_jobs_finished_total{namespace=~\"$namespace\",status=\"succeeded\"} offset $__range))",
-          "legendFormat": "{{status}}",
+          "expr": "(max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"succeeded\"}))\n  - (max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"succeeded\"} offset $__range))",
+          "legendFormat": "{{pool}} / {{status}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -569,7 +581,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "取共享数据库持久 Counter 在区间首尾的差值,同一任务库的多个 API 副本用 max 合并。区间起点必须已有新指标样本;计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。统计进入 failed 终态的任务,包含预处理失败;这是全库值,不能按 Pool 拆分。",
+      "description": "取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。按池统计进入 failed 终态的任务,包含预处理失败;分池累计值跨 recipe 合并。",
       "gridPos": {
         "h": 4,
         "w": 8,
@@ -579,8 +591,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max by (namespace,status) (phanmovie_jobs_finished_total{namespace=~\"$namespace\",status=\"failed\"}))\n  - (max by (namespace,status) (phanmovie_jobs_finished_total{namespace=~\"$namespace\",status=\"failed\"} offset $__range))",
-          "legendFormat": "{{status}}",
+          "expr": "(max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"failed\"}))\n  - (max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"failed\"} offset $__range))",
+          "legendFormat": "{{pool}} / {{status}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"

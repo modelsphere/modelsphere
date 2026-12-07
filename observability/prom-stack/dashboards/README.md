@@ -145,16 +145,18 @@ Also:
   that dashboard is empty.
 - `phanmovie-m1-dashboard.json` reads the `phanmovie_*` application metrics plus
   kube-state-metrics. Its primary layout follows H3 (`当前状态` / `积压与吞吐` /
-  `运行与健康`), with backlog defined as `ready + execute`. Global/shared-DB
-  samples are deduplicated with `max` before any cross-pool sum. `done` and
-  `retained_*` are retention-window gauges, not counters: `错误24h` therefore
-  displays `—`, the completed-jobs panel shows retained stock rather than
-  throughput, and supplemental global metrics live in a collapsed row. The
-  `任务量(随所选时间范围)` row adds Instant Stat panels for submitted, succeeded
-  and failed jobs. They subtract the persistent database counter at
-  `offset $__range` from its current value and require samples at the beginning
-  of the selected range. These counters have no pool/deployment labels, so
-  failures remain global rather than being duplicated into each workload row.
+  `运行与健康`), with backlog defined as `ready + execute`. Shared samples are
+  deduplicated with `max` before any cross-pool sum. `done` and `retained_*` are
+  retention-window gauges, not counters: the completed-jobs panel shows retained
+  stock rather than throughput, and supplemental global metrics live in a
+  collapsed row. The `任务量(随所选时间范围)` row has per-pool Instant Stat
+  panels for submitted, succeeded and failed jobs, using
+  `phanmovie_pool_jobs_{submitted,finished}_total` at both ends of `$__range`.
+  The table's `错误24h` uses `phanmovie_pool_completed_24h{status="failed"}`:
+  a fixed rolling 24h gauge by `finished_at`, independent of the selected range.
+  Cumulative counters start at DB migration; 24h history is backfilled only from
+  terminal records still retained at that migration. Router cells stay blank
+  because it exposes no per-pool application metrics.
 
 ## The `service` label has two spellings (read before editing a panel)
 
