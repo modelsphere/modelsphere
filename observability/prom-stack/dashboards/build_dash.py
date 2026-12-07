@@ -1779,6 +1779,8 @@ def build_h3():
 #     重复,先按 service/pool/state 取 max,需要跨池合计时再对结果 sum。
 #   · done 和 retained_* 都受任务 Retention 清理影响,会下降,不是 Counter;
 #     不能用 rate()/increase() 伪造吞吐或 24h 新增量。
+#   · jobs_submitted_total / jobs_finished_total{status} 是 pm_job_totals 持久化的
+#     数据库级 Counter,跨副本取 max;它们没有 pool 标签,只能统计全库任务量。
 # ══════════════════════════════════════════════════════════════════════
 
 def phanmovie_phase(phase):
@@ -1791,6 +1793,37 @@ def phanmovie_phase(phase):
     zero = ('label_replace(0 * max by (namespace) (phanmovie_retained_failures{%s}), '
             '"phase", "%s", "", "")' % (PHANMOVIE_NS, phase))
     return '(%s) or (%s)' % (present, zero)
+
+
+def phanmovie_counter_delta(metric, status=None):
+    """数据库持久 Counter 在所选时间范围内的增量(max 合并同库副本)。"""
+    dims = "namespace" + (",status" if status else "")
+    labels = PHANMOVIE_NS + (',status="%s"' % status if status else "")
+    current = 'max by (%s) (%s{%s})' % (dims, metric, labels)
+    initial = 'max by (%s) (%s{%s} offset $__range)' % (dims, metric, labels)
+    return '(%s)\n  - (%s)' % (current, initial)
+
+
+def phanmovie_stat(title, metric, status, color, x, desc):
+    """Instant Stat:区间末尾值 - 区间末尾前 $__range 的值。"""
+    detail = ("取共享数据库持久 Counter 在区间首尾的差值,同一任务库的多个 API 副本用 max 合并。"
+              "区间起点必须已有新指标样本;计数从数据库升级开始,升级前历史不回填,"
+              "两端边界受默认 30s 采集间隔影响。") + desc
+    panels.append({
+        "type": "stat", "id": nid(), "title": title, "datasource": DS,
+        "description": detail,
+        "gridPos": {"h": 4, "w": 8, "x": x, "y": _y[0]},
+        "targets": [{"refId": "A", "expr": phanmovie_counter_delta(metric, status),
+                     "legendFormat": "{{status}}" if status else title,
+                     "datasource": DS, "instant": True}],
+        "fieldConfig": {
+            "defaults": {"unit": "short", "decimals": 0,
+                         "color": {"mode": "fixed", "fixedColor": color}},
+            "overrides": []},
+        "options": {
+            "reduceOptions": {"values": False, "calcs": ["lastNotNull"], "fields": ""},
+            "orientation": "auto", "textMode": "value", "colorMode": "value",
+            "graphMode": "none", "justifyMode": "auto"}})
 
 
 def phanmovie_status_table():
@@ -1822,8 +1855,8 @@ def phanmovie_status_table():
         # router 没有池指标,保持空白;全池无抓取时也是空白,不伪装成真实 0。
         (executing, "正在执行"),
         (backlog, "积压"),
-        # 保留布局但明确标为 —:现有 retained_failures 无法还原 24h 失败事件数。
-        # 这一列需要应用补充持久化的完成事件 Counter 后才能填入真实值。
+        # 保留布局但明确标为 —:新完成 Counter 只有全局 status,没有 pool/deployment,
+        # 真实全局失败数在下方 Stat 展示,不能把同一失败数重复填入 msr/ti2vid 两行。
         ('(0 * (%s))' % R, "错误24h"),
         ('round(sum by (namespace,deployment) (increase(label_replace('
          'kube_pod_container_status_restarts_total{%s,pod=~".*phanmovie-m1-.*-%s"},'
@@ -1867,8 +1900,9 @@ def phanmovie_status_table():
                    "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;"
                                   "正在执行=execute,积压=ready+execute,均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。"
                                   "router 没有池级业务指标,正在执行和积压空白属正常;采集缺失时也不伪装成 0。"
-                                  "错误24h 暂显示 —:retained_failures 是受清理影响的存量,不能还原 24h 失败事件数,"
-                                  "需应用提供持久化完成事件 Counter。重启24h 包含 server 和 executor 容器。",
+                                  "错误24h 暂显示 —:完成 Counter 只有全局 status、没有 pool/deployment,"
+                                  "真实全局失败数见下方任务量 Stat,不能重复填入各池行。"
+                                  "重启24h 包含 server 和 executor 容器。",
                    "gridPos": {"h": 8, "w": 24, "x": 0, "y": _y[0]}, "targets": tg,
                    "fieldConfig": {"defaults": {"custom": {"align": "auto"}}, "overrides": ov},
                    "transformations": [{"id": "merge", "options": {}},
@@ -1909,6 +1943,15 @@ def build_phanmovie_m1():
 
     row("当前状态")
     phanmovie_status_table()
+
+    row("任务量(随所选时间范围)")
+    phanmovie_stat("提交数", "phanmovie_jobs_submitted_total", None, "blue", 0,
+                   "只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。")
+    phanmovie_stat("成功数", "phanmovie_jobs_finished_total", "succeeded", "green", 8,
+                   "统计已完成、指标标记 status=succeeded 的任务;较早提交的任务在当前区间完成也计入。")
+    phanmovie_stat("失败数", "phanmovie_jobs_finished_total", "failed", "red", 16,
+                   "统计进入 failed 终态的任务,包含预处理失败;这是全库值,不能按 Pool 拆分。")
+    _y[0] += 4
 
     row("积压与吞吐")
     ts("积压任务(按能力池 × 状态)",

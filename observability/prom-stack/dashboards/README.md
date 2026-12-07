@@ -149,7 +149,12 @@ Also:
   samples are deduplicated with `max` before any cross-pool sum. `done` and
   `retained_*` are retention-window gauges, not counters: `错误24h` therefore
   displays `—`, the completed-jobs panel shows retained stock rather than
-  throughput, and supplemental global metrics live in a collapsed row.
+  throughput, and supplemental global metrics live in a collapsed row. The
+  `任务量(随所选时间范围)` row adds Instant Stat panels for submitted, succeeded
+  and failed jobs. They subtract the persistent database counter at
+  `offset $__range` from its current value and require samples at the beginning
+  of the selected range. These counters have no pool/deployment labels, so
+  failures remain global rather than being duplicated into each workload row.
 
 ## The `service` label has two spellings (read before editing a panel)
 

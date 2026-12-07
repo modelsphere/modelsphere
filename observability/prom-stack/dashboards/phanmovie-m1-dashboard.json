@@ -61,7 +61,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;正在执行=execute,积压=ready+execute,均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。router 没有池级业务指标,正在执行和积压空白属正常;采集缺失时也不伪装成 0。错误24h 暂显示 —:retained_failures 是受清理影响的存量,不能还原 24h 失败事件数,需应用提供持久化完成事件 Counter。重启24h 包含 server 和 executor 容器。",
+      "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;正在执行=execute,积压=ready+execute,均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。router 没有池级业务指标,正在执行和积压空白属正常;采集缺失时也不伪装成 0。错误24h 暂显示 —:完成 Counter 只有全局 status、没有 pool/deployment,真实全局失败数见下方任务量 Stat,不能重复填入各池行。重启24h 包含 server 和 executor 容器。",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -446,7 +446,7 @@
     {
       "type": "row",
       "id": 4,
-      "title": "积压与吞吐",
+      "title": "任务量(随所选时间范围)",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -456,8 +456,179 @@
       }
     },
     {
-      "type": "timeseries",
+      "type": "stat",
       "id": 5,
+      "title": "提交数",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "取共享数据库持久 Counter 在区间首尾的差值,同一任务库的多个 API 副本用 max 合并。区间起点必须已有新指标样本;计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。",
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 0,
+        "y": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(max by (namespace) (phanmovie_jobs_submitted_total{namespace=~\"$namespace\"}))\n  - (max by (namespace) (phanmovie_jobs_submitted_total{namespace=~\"$namespace\"} offset $__range))",
+          "legendFormat": "提交数",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 6,
+      "title": "成功数",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "取共享数据库持久 Counter 在区间首尾的差值,同一任务库的多个 API 副本用 max 合并。区间起点必须已有新指标样本;计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。统计已完成、指标标记 status=succeeded 的任务;较早提交的任务在当前区间完成也计入。",
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 8,
+        "y": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(max by (namespace,status) (phanmovie_jobs_finished_total{namespace=~\"$namespace\",status=\"succeeded\"}))\n  - (max by (namespace,status) (phanmovie_jobs_finished_total{namespace=~\"$namespace\",status=\"succeeded\"} offset $__range))",
+          "legendFormat": "{{status}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 7,
+      "title": "失败数",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "取共享数据库持久 Counter 在区间首尾的差值,同一任务库的多个 API 副本用 max 合并。区间起点必须已有新指标样本;计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。统计进入 failed 终态的任务,包含预处理失败;这是全库值,不能按 Pool 拆分。",
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(max by (namespace,status) (phanmovie_jobs_finished_total{namespace=~\"$namespace\",status=\"failed\"}))\n  - (max by (namespace,status) (phanmovie_jobs_finished_total{namespace=~\"$namespace\",status=\"failed\"} offset $__range))",
+          "legendFormat": "{{status}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "type": "row",
+      "id": 8,
+      "title": "积压与吞吐",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 9,
       "title": "积压任务(按能力池 × 状态)",
       "datasource": {
         "type": "prometheus",
@@ -468,7 +639,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 10
+        "y": 15
       },
       "targets": [
         {
@@ -520,7 +691,7 @@
     },
     {
       "type": "timeseries",
-      "id": 6,
+      "id": 10,
       "title": "保留的已完成任务(非吞吐)",
       "datasource": {
         "type": "prometheus",
@@ -531,7 +702,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 10
+        "y": 15
       },
       "targets": [
         {
@@ -571,7 +742,7 @@
     },
     {
       "type": "timeseries",
-      "id": 7,
+      "id": 11,
       "title": "最老任务年龄(全局 ready)",
       "datasource": {
         "type": "prometheus",
@@ -582,7 +753,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 10
+        "y": 15
       },
       "targets": [
         {
@@ -622,19 +793,19 @@
     },
     {
       "type": "row",
-      "id": 8,
+      "id": 12,
       "title": "运行与健康",
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 18
+        "y": 23
       }
     },
     {
       "type": "timeseries",
-      "id": 9,
+      "id": 13,
       "title": "Executor 管辖 GPU 状态(非利用率)",
       "datasource": {
         "type": "prometheus",
@@ -645,7 +816,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 19
+        "y": 24
       },
       "targets": [
         {
@@ -734,7 +905,7 @@
     },
     {
       "type": "timeseries",
-      "id": 10,
+      "id": 14,
       "title": "副本数(期望 / 就绪)",
       "datasource": {
         "type": "prometheus",
@@ -745,7 +916,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 19
+        "y": 24
       },
       "targets": [
         {
@@ -794,7 +965,7 @@
     },
     {
       "type": "timeseries",
-      "id": 11,
+      "id": 15,
       "title": "异常(任务 / Executor)",
       "datasource": {
         "type": "prometheus",
@@ -805,7 +976,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 19
+        "y": 24
       },
       "targets": [
         {
@@ -854,19 +1025,19 @@
     },
     {
       "type": "row",
-      "id": 14,
+      "id": 18,
       "title": "补充:共享 DB 全局指标(非 H3 同口径)",
       "collapsed": true,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 27
+        "y": 32
       },
       "panels": [
         {
           "type": "timeseries",
-          "id": 12,
+          "id": 16,
           "title": "全局活跃任务(按阶段)",
           "datasource": {
             "type": "prometheus",
@@ -877,7 +1048,7 @@
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 28
+            "y": 33
           },
           "targets": [
             {
@@ -938,7 +1109,7 @@
         },
         {
           "type": "timeseries",
-          "id": 13,
+          "id": 17,
           "title": "保留任务中的失败 / 接管 / 额外重投",
           "datasource": {
             "type": "prometheus",
@@ -949,7 +1120,7 @@
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 28
+            "y": 33
           },
           "targets": [
             {
