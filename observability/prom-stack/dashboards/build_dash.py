@@ -1969,11 +1969,30 @@ def build_phanmovie_m1():
        desc="与 H3 的 queued/running 对齐:ready 表示等待 Executor,execute 表示正在执行,"
             "堆叠顶端是该 recipe 的总积压(ready+execute)。同 pool + Service 的 API 副本先取 max 去重。"
             "这里只统计当前 recipe;改变权重或 RECIPE_REVISION 后,新旧 recipe 的队列互不可见。")
-    ts("保留的已完成任务(非吞吐)",
-       [(phanmovie_phase("done"), "{{namespace}} done")], w=8, x=8, minv=0,
-       desc="共享 DB 当前保留的 done 任务数。任务默认从创建起保留 24h,到期后依 done → purge → DELETE 清理,"
-            "所以曲线会下降。这不是累计 Counter,不能用 rate/increase 计算完成吞吐;此处只展示原始存量,"
-            "待应用提供持久化完成事件 Counter 后再对齐 H3 的每 10 分钟完成量和历史累计。")
+    # phanmovie_pool_jobs_finished_total 是数据库持久 Counter:同池 API 副本先 max 去重,
+    # 再 rate;Pool 内跨 recipe 合并。左轴为每 10 分钟完成数,右轴为分池历史累计。
+    PM_FINISHED = 'phanmovie_pool_jobs_finished_total{%s}' % PHANMOVIE_NS
+    PM_RATE = ('sum by (namespace,pool,status) (rate(max by (namespace,job,pool,status) '
+               '(%s)[$__rate_interval:])) * 600' % PM_FINISHED)
+    PM_TOTAL = ('sum by (namespace,pool,status) (max by (namespace,job,pool,status) '
+                '(%s))' % PM_FINISHED)
+    ts("完成量(每 10 分钟)+ 历史累计",
+       [(PM_RATE, "{{namespace}} {{pool}} {{status}}"),
+        (PM_TOTAL, "{{namespace}} {{pool}} {{status}} 累计")],
+       unit="short", w=8, x=8, minv=0, interval="10m", legend_calcs=LEGEND_CALCS,
+       overrides=[{"matcher": {"id": "byRegexp", "options": ".* 累计$"},
+                   "properties": [{"id": "custom.axisPlacement", "value": "right"},
+                                  {"id": "custom.fillOpacity", "value": 0},
+                                  {"id": "custom.lineStyle",
+                                   "value": {"fill": "dash", "dash": [8, 8]}}]}] +
+                 [{"matcher": {"id": "byRegexp", "options": p},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
+                  for p, c in [(".* succeeded$", "green"), (".* succeeded 累计$", "semi-dark-green"),
+                               (".* failed$", "red"), (".* failed 累计$", "orange")]],
+       desc="实线(左轴)=各池每 10 分钟进入终态的任务数,按 succeeded/failed 分开(包含预处理失败),"
+            "内部重试不重复计数。窗口为 $__rate_interval,最小步长 10 分钟,因此每点约表示 10 分钟完成数。"
+            "虚线(右轴)=同一持久 Counter 的分池累计值,从数据库分池指标升级时开始,升级前历史不回填,"
+            "Pod 重启和任务 Retention 清理不会扣减。取消/purge 不属于 finished,不计入本图。")
     ts("最老任务年龄(全局 ready)",
        [('max by (namespace) (phanmovie_oldest_ready_seconds{%s})' % PHANMOVIE_NS,
          "{{namespace}} 最老 ready")],

@@ -704,12 +704,12 @@
     {
       "type": "timeseries",
       "id": 10,
-      "title": "保留的已完成任务(非吞吐)",
+      "title": "完成量(每 10 分钟)+ 历史累计",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "共享 DB 当前保留的 done 任务数。任务默认从创建起保留 24h,到期后依 done → purge → DELETE 清理,所以曲线会下降。这不是累计 Counter,不能用 rate/increase 计算完成吞吐;此处只展示原始存量,待应用提供持久化完成事件 Counter 后再对齐 H3 的每 10 分钟完成量和历史累计。",
+      "description": "实线(左轴)=各池每 10 分钟进入终态的任务数,按 succeeded/failed 分开(包含预处理失败),内部重试不重复计数。窗口为 $__rate_interval,最小步长 10 分钟,因此每点约表示 10 分钟完成数。虚线(右轴)=同一持久 Counter 的分池累计值,从数据库分池指标升级时开始,升级前历史不回填,Pod 重启和任务 Retention 清理不会扣减。取消/purge 不属于 finished,不计入本图。",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -719,8 +719,17 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "(max by (namespace,phase) (phanmovie_jobs{namespace=~\"$namespace\",phase=\"done\"})) or (label_replace(0 * max by (namespace) (phanmovie_retained_failures{namespace=~\"$namespace\"}), \"phase\", \"done\", \"\", \"\"))",
-          "legendFormat": "{{namespace}} done",
+          "expr": "sum by (namespace,pool,status) (rate(max by (namespace,job,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600",
+          "legendFormat": "{{namespace}} {{pool}} {{status}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (namespace,pool,status) (max by (namespace,job,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\"}))",
+          "legendFormat": "{{namespace}} {{pool}} {{status}} 累计",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -738,19 +747,111 @@
           },
           "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* 累计$"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    8,
+                    8
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* succeeded$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* succeeded 累计$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "semi-dark-green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* failed$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* failed 累计$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {
         "legend": {
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "showLegend": true
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
-      }
+      },
+      "interval": "10m"
     },
     {
       "type": "timeseries",

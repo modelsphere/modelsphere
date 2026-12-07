@@ -146,10 +146,12 @@ Also:
 - `phanmovie-m1-dashboard.json` reads the `phanmovie_*` application metrics plus
   kube-state-metrics. Its primary layout follows H3 (`当前状态` / `积压与吞吐` /
   `运行与健康`), with backlog defined as `ready + execute`. Shared samples are
-  deduplicated with `max` before any cross-pool sum. `done` and `retained_*` are
-  retention-window gauges, not counters: the completed-jobs panel shows retained
-  stock rather than throughput, and supplemental global metrics live in a
-  collapsed row. The `任务量(随所选时间范围)` row has per-pool Instant Stat
+  deduplicated with `max` before any cross-pool sum. `retained_*` values remain
+  in a collapsed row because they are retention-window gauges. The central
+  `完成量(每 10 分钟)+ 历史累计` chart uses the persistent per-pool finished
+  Counter instead: rate lines use the left axis, cumulative lines the right.
+  Its history starts at DB migration. The `任务量(随所选时间范围)` row has
+  per-pool Instant Stat
   panels for submitted, succeeded and failed jobs, using
   `phanmovie_pool_jobs_{submitted,finished}_total` at both ends of `$__range`.
   The table's `错误24h` uses `phanmovie_pool_completed_24h{status="failed"}`:
