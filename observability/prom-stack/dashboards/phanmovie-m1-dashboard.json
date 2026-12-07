@@ -709,7 +709,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "实线(左轴)=各池每 10 分钟进入终态的任务数,按 succeeded/failed 分开(包含预处理失败),内部重试不重复计数。窗口为 $__rate_interval,最小步长 10 分钟,因此每点约表示 10 分钟完成数。虚线(右轴)=同一持久 Counter 的分池累计值,从数据库分池指标升级时开始,升级前历史不回填,Pod 重启和任务 Retention 清理不会扣减。取消/purge 不属于 finished,不计入本图。",
+      "description": "实线(左轴)=各池每 10 分钟任务量:succeeded/failed 是进入终态的任务数(包含预处理失败),submitted 是成功受理写入数据库的任务数;蓝/紫色专门表示 submitted,内部重试不重复计数。窗口为 $__rate_interval,最小步长 10 分钟,因此每点约表示 10 分钟任务量。虚线(右轴)=各 Counter 对应的分池累计值,从数据库分池指标升级时开始,升级前历史不回填,Pod 重启和任务 Retention 清理不会扣减。取消/purge 不属于 finished,不计入成功/失败线。",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -730,6 +730,24 @@
           "refId": "B",
           "expr": "sum by (namespace,pool,status) (max by (namespace,job,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\"}))",
           "legendFormat": "{{namespace}} {{pool}} {{status}} 累计",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (namespace,pool) (rate(max by (namespace,job,pool) (phanmovie_pool_jobs_submitted_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600",
+          "legendFormat": "{{namespace}} {{pool}} submitted",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "sum by (namespace,pool) (max by (namespace,job,pool) (phanmovie_pool_jobs_submitted_total{namespace=~\"$namespace\"}))",
+          "legendFormat": "{{namespace}} {{pool}} submitted 累计",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -830,6 +848,36 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* submitted$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#5794F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* submitted 累计$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#705DA0"
                 }
               }
             ]

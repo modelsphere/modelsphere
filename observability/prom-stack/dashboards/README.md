@@ -149,10 +149,11 @@ Also:
   deduplicated with `max` before any cross-pool sum. `retained_*` values remain
   in a collapsed row because they are retention-window gauges. The central
   `完成量(每 10 分钟)+ 历史累计` chart uses the persistent per-pool finished
-  Counter instead: rate lines use the left axis, cumulative lines the right.
-  Its history starts at DB migration. The `任务量(随所选时间范围)` row has
-  per-pool Instant Stat
-  panels for submitted, succeeded and failed jobs, using
+  and submitted Counters: rate lines use the left axis, cumulative lines the
+  right. Submitted rate/cumulative lines are blue/purple, distinct from green
+  successes and red failures. Their history starts at DB migration. The
+  `任务量(随所选时间范围)` row has per-pool Instant Stat panels for submitted,
+  succeeded and failed jobs, using
   `phanmovie_pool_jobs_{submitted,finished}_total` at both ends of `$__range`.
   The table's `错误24h` uses `phanmovie_pool_completed_24h{status="failed"}`:
   a fixed rolling 24h gauge by `finished_at`, independent of the selected range.

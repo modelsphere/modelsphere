@@ -1976,9 +1976,16 @@ def build_phanmovie_m1():
                '(%s)[$__rate_interval:])) * 600' % PM_FINISHED)
     PM_TOTAL = ('sum by (namespace,pool,status) (max by (namespace,job,pool,status) '
                 '(%s))' % PM_FINISHED)
+    PM_SUBMITTED = 'phanmovie_pool_jobs_submitted_total{%s}' % PHANMOVIE_NS
+    PM_SUB_RATE = ('sum by (namespace,pool) (rate(max by (namespace,job,pool) '
+                   '(%s)[$__rate_interval:])) * 600' % PM_SUBMITTED)
+    PM_SUB_TOTAL = ('sum by (namespace,pool) (max by (namespace,job,pool) '
+                    '(%s))' % PM_SUBMITTED)
     ts("完成量(每 10 分钟)+ 历史累计",
        [(PM_RATE, "{{namespace}} {{pool}} {{status}}"),
-        (PM_TOTAL, "{{namespace}} {{pool}} {{status}} 累计")],
+        (PM_TOTAL, "{{namespace}} {{pool}} {{status}} 累计"),
+        (PM_SUB_RATE, "{{namespace}} {{pool}} submitted"),
+        (PM_SUB_TOTAL, "{{namespace}} {{pool}} submitted 累计")],
        unit="short", w=8, x=8, minv=0, interval="10m", legend_calcs=LEGEND_CALCS,
        overrides=[{"matcher": {"id": "byRegexp", "options": ".* 累计$"},
                    "properties": [{"id": "custom.axisPlacement", "value": "right"},
@@ -1988,11 +1995,13 @@ def build_phanmovie_m1():
                  [{"matcher": {"id": "byRegexp", "options": p},
                    "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
                   for p, c in [(".* succeeded$", "green"), (".* succeeded 累计$", "semi-dark-green"),
-                               (".* failed$", "red"), (".* failed 累计$", "orange")]],
-       desc="实线(左轴)=各池每 10 分钟进入终态的任务数,按 succeeded/failed 分开(包含预处理失败),"
-            "内部重试不重复计数。窗口为 $__rate_interval,最小步长 10 分钟,因此每点约表示 10 分钟完成数。"
-            "虚线(右轴)=同一持久 Counter 的分池累计值,从数据库分池指标升级时开始,升级前历史不回填,"
-            "Pod 重启和任务 Retention 清理不会扣减。取消/purge 不属于 finished,不计入本图。")
+                               (".* failed$", "red"), (".* failed 累计$", "orange"),
+                               (".* submitted$", "#5794F2"), (".* submitted 累计$", "#705DA0")]],
+       desc="实线(左轴)=各池每 10 分钟任务量:succeeded/failed 是进入终态的任务数(包含预处理失败),"
+            "submitted 是成功受理写入数据库的任务数;蓝/紫色专门表示 submitted,内部重试不重复计数。"
+            "窗口为 $__rate_interval,最小步长 10 分钟,因此每点约表示 10 分钟任务量。"
+            "虚线(右轴)=各 Counter 对应的分池累计值,从数据库分池指标升级时开始,升级前历史不回填,"
+            "Pod 重启和任务 Retention 清理不会扣减。取消/purge 不属于 finished,不计入成功/失败线。")
     ts("最老任务年龄(全局 ready)",
        [('max by (namespace) (phanmovie_oldest_ready_seconds{%s})' % PHANMOVIE_NS,
          "{{namespace}} 最老 ready")],
