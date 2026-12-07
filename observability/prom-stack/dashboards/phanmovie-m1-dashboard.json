@@ -514,8 +514,9 @@
           "fields": ""
         },
         "orientation": "auto",
-        "textMode": "value",
-        "colorMode": "value",
+        "textMode": "value_and_name",
+        "wideLayout": false,
+        "colorMode": "background_solid",
         "graphMode": "none",
         "justifyMode": "auto"
       }
@@ -567,8 +568,9 @@
           "fields": ""
         },
         "orientation": "auto",
-        "textMode": "value",
-        "colorMode": "value",
+        "textMode": "value_and_name",
+        "wideLayout": false,
+        "colorMode": "background_solid",
         "graphMode": "none",
         "justifyMode": "auto"
       }
@@ -620,8 +622,9 @@
           "fields": ""
         },
         "orientation": "auto",
-        "textMode": "value",
-        "colorMode": "value",
+        "textMode": "value_and_name",
+        "wideLayout": false,
+        "colorMode": "background_solid",
         "graphMode": "none",
         "justifyMode": "auto"
       }

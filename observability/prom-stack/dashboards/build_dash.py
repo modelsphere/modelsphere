@@ -1825,8 +1825,8 @@ def phanmovie_stat(title, metric, status, color, x, desc):
             "overrides": []},
         "options": {
             "reduceOptions": {"values": False, "calcs": ["lastNotNull"], "fields": ""},
-            "orientation": "auto", "textMode": "value", "colorMode": "value",
-            "graphMode": "none", "justifyMode": "auto"}})
+            "orientation": "auto", "textMode": "value_and_name", "wideLayout": False,
+            "colorMode": "background_solid", "graphMode": "none", "justifyMode": "auto"}})
 
 
 def phanmovie_status_table():
