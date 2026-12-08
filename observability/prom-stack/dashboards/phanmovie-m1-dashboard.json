@@ -61,7 +61,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;正在执行=execute,积压=ready+execute,均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。错误24h=按 finished_at 统计的各池滚动最近 24h 失败数(含预处理失败),固定窗口,不随 Grafana 时间范围变化;首次升级仅从仍保留的任务补入最近一天终态记录。router 没有池级业务指标,业务列空白属正常;采集缺失时也不伪装成 0。重启24h 包含 server 和 executor 容器。",
+      "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;正在执行=execute,积压=ready(仅等待 Executor 的任务,不含执行中;与 H3 的 queued+running 口径不同),均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。错误24h=按 finished_at 统计的各池滚动最近 24h 失败数(含预处理失败),固定窗口,不随 Grafana 时间范围变化;首次升级仅从仍保留的任务补入最近一天终态记录。router 没有池级业务指标,业务列空白属正常;采集缺失时也不伪装成 0。重启24h 包含 server 和 executor 容器。",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -115,7 +115,7 @@
         },
         {
           "refId": "E",
-          "expr": "(((sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_ready_jobs{namespace=~\"$namespace\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))) + on (namespace,deployment) ((sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_executing_jobs{namespace=~\"$namespace\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))))",
+          "expr": "(sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_ready_jobs{namespace=~\"$namespace\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))",
           "legendFormat": "积压",
           "datasource": {
             "type": "prometheus",

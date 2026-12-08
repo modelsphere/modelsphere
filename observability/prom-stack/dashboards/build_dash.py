@@ -1849,9 +1849,10 @@ def phanmovie_status_table():
                 'and on (namespace,deployment) (%s)') % (metric, PHANMOVIE_NS, extra_labels, D)
 
     executing = pool_metric('phanmovie_pool_executing_jobs')
-    # 与 H3 一致:积压 = queued + running；Phanmovie 对应 ready + execute。
-    backlog = '((%s) + on (namespace,deployment) (%s))' % (
-        pool_metric('phanmovie_pool_ready_jobs'), executing)
+    # M1 表格的积压只看 ready(真正等待 Executor 的任务),不叠加 executing。
+    # 注:与 H3 的 queued+running 口径不同——M1 正在执行的任务数量单独一列,
+    # 避免“积压一直有值”的阅读困惑;下方堆叠图仍是 ready+execute 全量在途。
+    backlog = pool_metric('phanmovie_pool_ready_jobs')
     qs = [
         (R, "就绪"),
         (D, "期望"),
@@ -1904,7 +1905,8 @@ def phanmovie_status_table():
     ]
     panels.append({"type": "table", "id": nid(), "title": "当前状态", "datasource": DS,
                    "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;"
-                                  "正在执行=execute,积压=ready+execute,均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。"
+                                  "正在执行=execute,积压=ready(仅等待 Executor 的任务,不含执行中;与 H3 的 queued+running 口径不同),"
+                                  "均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。"
                                   "错误24h=按 finished_at 统计的各池滚动最近 24h 失败数(含预处理失败),固定窗口,"
                                   "不随 Grafana 时间范围变化;首次升级仅从仍保留的任务补入最近一天终态记录。"
                                   "router 没有池级业务指标,业务列空白属正常;采集缺失时也不伪装成 0。"

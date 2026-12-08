@@ -145,8 +145,11 @@ Also:
   that dashboard is empty.
 - `phanmovie-m1-dashboard.json` reads the `phanmovie_*` application metrics plus
   kube-state-metrics. Its primary layout follows H3 (`当前状态` / `积压与吞吐` /
-  `运行与健康`), with backlog defined as `ready + execute`. Shared samples are
-  deduplicated with `max` before any cross-pool sum. `retained_*` values remain
+  `运行与健康`). The status table's `积压` column counts only `ready` (jobs
+  waiting for an Executor, unlike H3's `queued + running`; executing jobs get
+  their own column), while the stacked backlog chart still shows
+  `ready + execute`. Shared samples are deduplicated with `max` before any
+  cross-pool sum. `retained_*` values remain
   in a collapsed row because they are retention-window gauges. The central
   `完成量(每 10 分钟)+ 历史累计` chart uses the persistent per-pool finished
   and submitted Counters: rate lines use the left axis, cumulative lines the
