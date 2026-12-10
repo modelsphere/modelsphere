@@ -149,8 +149,8 @@ versions:
   # governs that the way it does for everything else. The bundle pulls both, in
   # case a site declares a model after the bundle is built -- which it will,
   # since that is the point of building one bundle for any cluster.
-  sglang: "0.9.40"
-  vllm: "0.9.11"
+  sglang: "0.9.41"
+  vllm: "0.9.12"
 
   llmOperator: "0.5.1"
   llmslo: "0.3.1"               # 0.3.0 widened both roles to allow either API
