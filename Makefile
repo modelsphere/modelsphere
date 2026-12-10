@@ -1,6 +1,7 @@
 .PHONY: help setup-k8s-online setup-k8s-offline setup-disk setup-mirror setup-offline-node audit-gpu gpu-prep setup-all \
         helm-deps helm-bootstrap helm-diff helm-apply helm-template helm-list helm-status \
-        offline-bundle offline-load setup-test-e2e-kind test-e2e-kind cleanup-test-e2e-kind
+        helm-apply-infra helm-apply-product helm-destroy-product \
+        offline-bundle offline-load setup-test-e2e-kind test-e2e-kind cleanup-test-e2e-kind \
 
 INVENTORY ?= inventory.ini
 LIMIT ?= all
@@ -40,6 +41,11 @@ INTERACTIVE ?= true
 SETUP_DISK ?=
 SETUP_MIRROR ?=
 HELMFILE_ARGS = -f helmfile.yaml.gotmpl -e $(ENV) $(if $(filter true 1 yes,$(INTERACTIVE)),--interactive,) $(if $(SELECTOR),-l $(SELECTOR),) $(if $(SKIP_REFRESH),--skip-refresh,) $(if $(SKIP_DEPS),--skip-deps,) $(foreach f,$(MODELS),--state-values-file $(f))
+# Same as HELMFILE_ARGS with no SELECTOR. The part targets below hardcode
+# their label: helmfile ORs separate -l groups, so appending -l part=product
+# to a caller's -l part=infra would select both, and a destroy must not be
+# widenable that way.
+HELMFILE_PART_ARGS = -f helmfile.yaml.gotmpl -e $(ENV) $(if $(filter true 1 yes,$(INTERACTIVE)),--interactive,) $(if $(SKIP_REFRESH),--skip-refresh,) $(if $(SKIP_DEPS),--skip-deps,) $(foreach f,$(MODELS),--state-values-file $(f))
 
 help:
 	@echo "Available commands:"
@@ -59,6 +65,9 @@ help:
 	@echo "  make helm-template      - Render every chart locally, no cluster needed"
 	@echo "  make helm-list          - List the releases this repo declares (file only, no cluster)"
 	@echo "  make helm-status        - Compare that list with the releases helm has in the cluster"
+	@echo "  make helm-apply-infra ENV=<env>    - Apply part=infra only (the cluster base)"
+	@echo "  make helm-apply-product ENV=<env>   - Apply part=product only (the product stack)"
+	@echo "  make helm-destroy-product ENV=<env> - Uninstall part=product only; ignores SELECTOR"
 	@echo ""
 	@echo "Air-gapped install (see docs/offline-install.md), in order:"
 	@echo "  make offline-tools      - Fetch the binaries and the registry image (where the internet is)"
@@ -75,7 +84,7 @@ help:
 	@echo "Options:"
 	@echo "  LIMIT=node1,node2       - Limit execution to specific hosts (default: all)"
 	@echo "  ENV=<name>              - helmfile environment (default: default)"
-	@echo "  SELECTOR=tier=gpu       - Limit helm-* to matching releases (labels: tier, name)"
+	@echo "  SELECTOR=tier=gpu       - Limit helm-* to matching releases (labels: tier, name, part)"
 	@echo "  SKIP_REFRESH=1          - Skip 'helm repo update' (it runs by default)"
 	@echo "  SKIP_DEPS=1             - Skip 'helm repo add' entirely; required with no outbound network"
 	@echo "  MODELS=<file>           - Model services to deploy, e.g. models/examples/sglang-qwen.yaml"
@@ -187,6 +196,19 @@ helm-diff:
 # Releases already installed are still diffed.
 helm-apply:
 	helmfile $(HELMFILE_ARGS) apply --skip-diff-on-install
+
+# part=infra is the cluster base (CNI, storage, monitoring, GPU operators,
+# lws, volcano). part=product is the product stack. tier=model is in neither.
+# SELECTOR is ignored here on purpose; see HELMFILE_PART_ARGS. There is no
+# helm-destroy-infra: uninstalling that set takes the cluster down.
+helm-apply-infra:
+	helmfile $(HELMFILE_PART_ARGS) -l part=infra apply --skip-diff-on-install
+
+helm-apply-product:
+	helmfile $(HELMFILE_PART_ARGS) -l part=product apply --skip-diff-on-install
+
+helm-destroy-product:
+	helmfile $(HELMFILE_PART_ARGS) -l part=product destroy
 
 helm-template:
 	helmfile $(HELMFILE_ARGS) template --skip-tests

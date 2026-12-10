@@ -26,12 +26,14 @@ ModelSphere 是一个开源的大模型推理基建平台，目标是让生产�
 - **智能弹性伸缩。** 根据实时服务需求动态调整推理副本数和计算资源，并优先保障高优先级模型的资源，从而提升整体 GPU 利用率。
 - **质量感知的动态限流。** 不局限于传统的 RPM/TPM 限制，而是基于 TTFT、输出速度等实时服务指标动态控制流量，在负载变化时保持服务质量。
 - **先进的推理服务架构。** 支持 Prefill/Decode 分离、统一 L3 KV cache 池等先进推理架构，实现服务实例间的高效缓存共享和更高的资源利用率。
-- **经过性能调优的 Day-0 部署。** 快速支持新发布的模型，提供面向真实服务负载优化、可直接用于生产的部署配置。更多信息请参阅我们的[模型目录](https://modelsphere.github.io/model-catalog/)。
+- **经过性能调优的 Day-0 部署。** 快速支持新发布的模型，提供面向真实服务负载优化、可直接用于生产的部署配置。更多信息请参阅我们的[模型目录](https://modelsphere.tech/models)。
 - **广泛的异构加速器支持。** 在 NVIDIA GPU、华为昇腾、天数智芯 CoreX 以及数十种其他 AI 加速器上提供统一的服务栈，并支持 SGLang、vLLM 等主流推理框架。
 - **生成中断的无缝恢复。** 当某个服务 Pod 在生成过程中发生故障时，ModelSphere 会将进行中的请求转移到健康的 Pod 上，并从中断处继续生成，无需重启请求，也不会打断客户端的流式输出（[了解更多](https://github.com/modelsphere/continuation_gateway)）。
 - **负载驱动的自动调优（预览版）。** 利用真实生产负载，在计算资源空闲时段自动探索更优的服务配置（[了解更多](https://github.com/modelsphere/llm-autotune)）。
 
 ## 快速开始
+
+以下步骤用于在 Kubernetes 上进行生产环境部署。如果只是想快速体验、没有 Kubernetes 集群，可以参考[基于 Docker 的部署指南](docker/README.md)（英文）。
 
 ### **前置条件**
 
@@ -121,6 +123,7 @@ curl http://127.0.0.1:8080/qwen/v1/chat/completions \
 | 文档 | 内容 |
 |---|---|
 | [`docs/install.md`](docs/install.md) | 完整的安装流程：准备机器、创建 Kubernetes 集群并在其上安装服务栈 —— 离线（air-gapped）安装方式及各步骤的详细说明均可从这里找到 |
+| [`docs/offline-ascend-walkthrough.md`](docs/offline-ascend-walkthrough.md) | 一次完整的离线安装，逐步操作：4 台昇腾 910B4 服务器，从裸机到在控制台部署 GLM-5.3-Flash |
 | [`docs/configuration.md`](docs/configuration.md) | 运行起来之后需要修改什么、在哪里修改：集群环境文件与模型 values 文件的区别，以及模型、路由与限流、CART、自动伸缩和滚动更新等指南的入口 |
 | [`docs/console.md`](docs/console.md) | 首次打开门户：访问地址、首次登录，以及 Model Serving 页面所需的前提条件 |
 

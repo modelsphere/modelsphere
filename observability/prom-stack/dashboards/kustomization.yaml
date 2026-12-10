@@ -34,3 +34,6 @@ configMapGenerator:
   - name: grafana-dashboard-h3
     files:
       - h3-dashboard.json
+  - name: grafana-dashboard-phanmovie-m1
+    files:
+      - phanmovie-m1-dashboard.json

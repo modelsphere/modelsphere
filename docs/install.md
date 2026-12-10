@@ -82,7 +82,7 @@ them.*
 
 *A node with no route to the internet cannot run `setup-all`, which installs
 packages: see
-[`offline-install.md`](offline-install.md#node-packages-before-any-of-this)
+[`offline-install.md`](offline-install.md#42-tools-and-node-packages)
 for which tags to run instead.*
 
 What a node gets:
@@ -540,7 +540,7 @@ While the engine image is still being pulled, **the router pods CrashLoopBackOff
 with `Failed to read config file '/workspace/configs/workers.yaml'`, and that is
 the expected state, not a fault**: there is no engine to route to yet, so
 autoconfig has no worker list to write, and the routers restart until there is
-one. An engine image is ~15-19 GB, so on a cluster pulling it from the internet
+one. The sglang image is ~15-19 GB, so on a cluster pulling it from the internet
 this window is comfortably over half an hour. It clears itself.
 
 ```bash

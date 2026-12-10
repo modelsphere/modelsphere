@@ -25,12 +25,14 @@ ModelSphere is an open-source LLM inference platform designed to make production
 - **Intelligent Auto Scaling.** Dynamically adjusts inference replicas and compute resources based on real-time service demand, while prioritizing resources for high-priority models to improve overall GPU utilization.
 - **Quality-Aware Dynamic Throttling.** Goes beyond traditional RPM/TPM limits by dynamically controlling traffic based on real-time service metrics such as TTFT and output speed, maintaining service quality under changing workloads.
 - **Advanced Serving Architecture.** Supports advanced inference architectures such as Prefill/Decode disaggregation and a unified L3 KV cache pool, enabling efficient cache sharing and higher resource utilization across serving instances.
-- **Performance-Tuned Day-0 Deployment.** Rapidly supports newly released models with production-ready, performance-tuned deployment configurations optimized for real-world serving workloads. Please refer to our [model catalog](https://modelsphere.github.io/model-catalog/) for more information.
+- **Performance-Tuned Day-0 Deployment.** Rapidly supports newly released models with production-ready, performance-tuned deployment configurations optimized for real-world serving workloads. Please refer to our [model catalog](https://modelsphere.tech/models) for more information.
 - **Broad Heterogeneous Accelerator Support.** Provides a unified serving stack across NVIDIA GPUs, Huawei Ascend, Iluvatar CoreX, and dozens of other AI accelerators, together with mainstream inference frameworks such as SGLang and vLLM.
 - **Seamless In-Flight Generation Recovery.** When a serving pod fails mid-generation, ModelSphere transfers the in-flight request to a healthy pod and resumes generation from the interruption point, without restarting the request or disrupting the client stream ([read more](https://github.com/modelsphere/continuation_gateway)).
 - **Workload-Driven AutoTune (preview version).** Uses real production workloads to automatically explore better serving configurations during idle compute periods ([read more](https://github.com/modelsphere/llm-autotune)).
 
 ## Quick start
+
+The steps below deploy ModelSphere on Kubernetes for production use. To try it out quickly without a Kubernetes cluster, see the [Docker-based deployment guide](docker/README.md).
 
 ### **Prerequisites**
 
@@ -120,8 +122,10 @@ Exposing that outside the cluster is a Gateway, an Ingress or a Service of your 
 | Document | What is in it |
 |---|---|
 | [`docs/install.md`](docs/install.md) | the complete install: preparing the machines, creating the Kubernetes cluster, and installing the stack on it -- with the air-gapped path and the detail on each step linked from there |
+| [`docs/offline-ascend-walkthrough.md`](docs/offline-ascend-walkthrough.md) | one complete offline install, step by step: four Ascend 910B4 servers, from bare machines to GLM-5.3-Flash deployed from the console |
 | [`docs/configuration.md`](docs/configuration.md) | what to change once it runs, and where: the cluster's environment file against a model's values file, with the guides for models, routing and rate limits, CART, autoscaling and rolling updates linked from there |
 | [`docs/console.md`](docs/console.md) | opening the portal the first time: the address, the first login, and what the Model Serving pages need |
+| [`docker/README.md`](docker/README.md) | the same stack without Kubernetes: the routing layer as containers and one engine container per GPU server, on NVIDIA or Ascend hardware |
 
 ## Community
 

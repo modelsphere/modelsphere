@@ -114,13 +114,17 @@ kubectl -n rook-ceph get cephcluster -w
 make helm-diff                              # everything
 make helm-diff  SELECTOR=tier=gpu           # one tier
 make helm-apply SELECTOR=name=descheduler   # one release
+make helm-apply-infra ENV=<env>             # part=infra, the cluster base
+make helm-apply-product ENV=<env>           # part=product, the product stack
+make helm-destroy-product ENV=<env>         # uninstall part=product only
 make helm-list                              # what this repo declares (file only)
 make helm-status                            # declared vs what is really in the cluster
 make helm-template                          # render locally, no cluster
 ```
 
 Labels available to `SELECTOR`: `tier` (`cni`, `storage`, `observability`, `gpu`,
-`llmgate`, `scheduler`) and `name`.
+`llmgate`, `scheduler`), `name`, and `part` (`infra`, `product`). `tier=model`
+has no `part`.
 
 Changing a component is a two-file job at most: edit its `overrides.yaml`, bump
 its version in `environments/default.yaml`, `make helm-diff`, `make helm-apply`.
