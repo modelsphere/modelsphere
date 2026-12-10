@@ -164,6 +164,11 @@ RENDER="$OUT/.render.yaml"
 # when that fails (a first run on a host with no repos added, or a chart whose
 # version moved).
 SKIP_DEPS=--skip-deps
+# Higress is on in default.yaml, but an offline cluster cannot run it: its gateway
+# fetches wasm plugins from the internet, and the helmfile refuses it under
+# registryMode mirror/rewrite. Left out of every render here, so the bundle neither
+# carries its images nor trips that refusal in `helmfile build` below.
+NO_HIGRESS=(--state-values-set enabled.higress=false)
 # Values that every cluster must set and no cluster shares: the environment
 # files guard them and stop a render that has none, which is right for a deploy
 # and wrong here -- a bundle is built before any of them is known, and not one
@@ -173,6 +178,7 @@ RENDER_PLACEHOLDERS=(
   --state-values-set cilium.k8sServiceHost=bundle.invalid
   --state-values-set llmGateway.node=bundle.invalid
   --state-values-set llmGateway.hostPath=/bundle
+  "${NO_HIGRESS[@]}"
 )
 
 # This environment's `registry` -- the prefix our own images are named with. It
@@ -186,7 +192,7 @@ RENDER_PLACEHOLDERS=(
 # the chart pins and chartRepo for the catalog snapshot below; reading the
 # environment files by hand missed intermediate layers and --set.
 helmfile -f "$REPO_ROOT/helmfile.yaml.gotmpl" -e "$ENVIRONMENT" \
-  --state-values-set catalogSnapshot= \
+  --state-values-set catalogSnapshot= "${NO_HIGRESS[@]}" \
   ${EXTRA[@]+"${EXTRA[@]}"} build > "$OUT/.build.yaml" 2> "$OUT/.build.err" || {
   # Fatal: the registry, the chart pins, chartRepo and whether catalog-mirror is
   # bundled all come from this, and an empty answer is a quietly wrong bundle.

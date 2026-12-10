@@ -266,11 +266,12 @@ enabled:
   openresty: true
   # Higress as the OpenAI-compatible entry in front of openresty: clients call
   # /v1/... with the model in the body; Higress picks the model's route,
-  # authenticates the caller, counts tokens and forwards to openresty. Off by
-  # default: it serves a model once a ModelFleet exists for it, and a caller once
-  # an APIConsumer exists for it (both via autoconfig). Supported with registryMode:
-  # upstream only.
-  higress: false
+  # authenticates the caller, counts tokens and forwards to openresty. It serves
+  # a model once a ModelFleet exists for it, and a caller once an APIConsumer
+  # exists for it (both via autoconfig). Needs autoconfig and registryMode:
+  # upstream: an offline environment (mirror/rewrite) sets this to false, since
+  # the gateway fetches its wasm plugins itself.
+  higress: true
   bodylog: true
   bodylogExporter: true
   # Vector next to the bodylog pod, shipping each record into VictoriaLogs so the

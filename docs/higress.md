@@ -24,7 +24,8 @@ client POST /v1/chat/completions {"model":"qwen-trial",...}
   -> openresty:8080 /qwen-trial/v1/chat/completions -> engine
 ```
 
-It is off by default (`enabled.higress`). Two releases: `higress` (the
+It is on by default (`enabled.higress`; set it to `false` in an offline
+environment, see below). Two releases: `higress` (the
 `higress-core` chart: gateway and controller, no console) and `higress-llm`
 (`modelsphere/higress-llm` from
 [helm-charts](https://github.com/modelsphere/helm-charts/tree/main/charts/higress-llm):
@@ -40,18 +41,21 @@ hardware is a fleet with one member. The chart writes no per-route rule because
 a WasmPlugin's `matchRules` is replaced as a whole on every write: if the chart
 owned any rule, each `helm upgrade` would drop the ones autoconfig wrote.
 
-## Turning it on
+## Settings
 
-In your environment file:
+It is on in `environments/default.yaml`. In your environment file you only set
+what differs, for example a fixed NodePort:
 
 ```yaml
-enabled:
-  higress: true
-
 higress:
   gateway:
     httpNodePort: 31080          # optional
 ```
+
+To leave it out, set `enabled.higress: false`. An offline environment
+(`registryMode: mirror` or `rewrite`) has to: the gateway fetches its wasm
+plugins from the `higress.plugins.*` URLs itself, which neither the bundle nor
+a node mirror covers, so the helmfile refuses it there.
 
 Then `make helm-apply ENV=<env>`, or
 

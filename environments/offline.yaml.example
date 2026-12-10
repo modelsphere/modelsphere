@@ -41,6 +41,11 @@ enabled:
   # (false), cilium has to be installed here.
   cilium: true
 
+  # Higress fetches its wasm plugins from the internet itself, which neither the
+  # bundle nor a mirror covers: the helmfile refuses it with registryMode
+  # mirror/rewrite.
+  higress: false
+
   # A single-node or two-node cluster usually has no spare raw device for a Ceph
   # OSD; the repo default already has these off. Turn them on, with ceph.nodes,
   # if this cluster does have the disks.
