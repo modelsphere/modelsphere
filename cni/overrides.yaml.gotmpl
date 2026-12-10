@@ -31,8 +31,24 @@ ipam:
 gatewayAPI:
   enabled: {{ $c.gatewayAPI }}
 
+extraConfig:
+  # How long a Gateway listener lets a stream sit with no bytes either way. A
+  # non-streaming request is silent until its answer is complete, so the
+  # operator's default 300 answers any generation over 5 minutes with a 504
+  # ("stream timeout") from Envoy, while openresty behind it waits 3600
+  # (proxy_read_timeout). The chart has no value for it; the operator puts it on
+  # the HTTP connection manager of every Gateway listener it renders.
+  # Changing it changes those listeners: Envoy drains the old ones for its
+  # drain time (600s) and then closes what is still open there, so apply a
+  # change when no request is likely to run that long.
+  proxy-stream-idle-timeout-seconds: "3600"
+
 operator:
   replicas: {{ $c.operatorReplicas }}
+  # Restart the operator when cilium-config changes: it reads
+  # proxy-stream-idle-timeout-seconds (below) only at start. The operator
+  # carries no traffic, so a restart costs nothing.
+  rollOutPods: true
 {{- if $c.serviceMonitors }}
   prometheus:
     enabled: true
@@ -122,6 +138,8 @@ envoy:
   # connections, 1024 pending requests) are far below what an inference gateway
   # sees, and overflowing them answers with X-Envoy-Overloaded rather than
   # queueing.
+  # The L7 policy proxy's only; Gateway listeners take extraConfig's
+  # proxy-stream-idle-timeout-seconds instead (below).
   streamIdleTimeoutDurationSeconds: 600
   idleTimeoutDurationSeconds: 300          # upstream conn reuse; safe to raise
   clusterMaxConnections: 40000
