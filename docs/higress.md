@@ -173,13 +173,11 @@ It is on by default (`higress.backendRouter.spill`). What that costs:
   chart has no value for it): a gateway rollout does not cut streams in flight.
   The hook changes the pod template, so right after the first install the
   gateway rolls once more (one pod at a time, as above).
-- **`globalAuth`.** `true` by default: every request needs the key of some
-  APIConsumer, and a ModelFleet's `authConsumers` narrows that to the
-  consumers it names (a fleet without the list takes any consumer). With
-  `false`, key-auth only checks fleets that have the list; one without it is
-  open to keyless requests, which `ai-proxy` forwards upstream with
-  openresty's key, on a NodePort every node answers. Until the first
-  APIConsumer exists, every request is denied.
+- **`globalAuth`.** `false`, and autoconfig relies on it: it writes a key-auth
+  rule for every fleet, so each fleet is checked anyway. `authConsumers` names
+  who may call; left out or empty, it renders `allow: []` and every caller gets
+  403. `["*"]` writes no rule, and only that makes a fleet public. A fleet
+  naming a consumer that no APIConsumer defines is not published at all.
 - **Metrics are per gateway pod.** `ai-statistics` counters live in each pod's
   memory: aggregate with `sum by (...) (increase(...))`. For billing use the
   per-request `ai_log` in the access log.
