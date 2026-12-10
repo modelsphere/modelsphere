@@ -127,22 +127,6 @@ A caller not on the model's allow list gets 403, a missing or unknown key 401,
 both from key-auth with an empty body. To see which layer answered, use the
 gateway's access log (`route_name`, `response_code_details`), not the body.
 
-## Services created in the console
-
-The console's "model services" page (modelsphere/console-model-fleet-plugin,
-release `console-inference-fleets`) creates one ModelFleet per service, and
-every one of them gets the same `spec.gateway`: this gateway's namespace,
-`inferenceFleets.authConsumers` and `inferenceFleets.upstreamAuthSecretRef`
-from the environment file. Nobody picks them per service. A service is callable
-once an APIConsumer exists for a name in that list (until then autoconfig does
-not publish it), with that consumer's key.
-
-`enabled.inferenceFleets` is off: the plugin's chart and its `fleetd` image are
-not published yet, and it registers through the Plugin CRD that arrives with
-console 0.3.0. The release is what `modelsphere plugin install` does (a helm
-release in the console namespace), with swissd's address and key given as
-values instead of through a capability binding.
-
 ## Spilling to the next tier
 
 When a member answers 429, 502, 503 or 504, ai-backend-router marks the

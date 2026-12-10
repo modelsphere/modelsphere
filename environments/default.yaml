@@ -190,10 +190,6 @@ versions:
   # like every other image of ours: oci://<registry>/higress-plugin-<name>:<tag>.
   higressAiBackendRouter: "1.0.1"
   higressAiStreamGuard: "1.0.1"
-  # modelsphere/console-model-fleet-plugin: the console's "model services"
-  # page and its backend fleetd (enabled.inferenceFleets). Not published yet:
-  # no chart in chartRepo, no fleetd image under `registry`.
-  inferenceFleets: "0.2.0"
 
 # ---------------------------------------------------------------- namespaces
 namespaces:
@@ -303,10 +299,6 @@ enabled:
   llmCanaryOperator: false
   # The portal: console plus swissd as its own release (see the helmfile).
   console: true
-  # The console's "model services" page: creates a ModelFleet per service.
-  # Off until its chart and image are published; needs console 0.3.0 (the
-  # Plugin CRD), higress, autoconfig and inferenceFleets.authConsumers below.
-  inferenceFleets: false
   # swissd reads the model catalog and the engine charts from catalog-mirror
   # in the cluster rather than GitHub Pages. Off here, where GitHub is
   # reachable; the offline environments turn it on.
@@ -570,18 +562,6 @@ higress:
 #               namespace, kube-system included -- close to cluster-admin.
 #   namespaced  a Role in each model namespace (rbac.namespaces, listed in
 #               console/swiss-overrides.yaml.gotmpl). The tighter opt-in.
-# The console's model services (enabled.inferenceFleets). Every ModelFleet it
-# creates gets these, written into spec.gateway; nobody picks them per service.
-inferenceFleets:
-  # Who may call a service made in the console: APIConsumer names. Required
-  # (null refuses to render). A name no APIConsumer defines keeps the fleet
-  # unpublished; [] denies every caller; ["*"] makes every such service public.
-  authConsumers: null
-  # The Secret holding openresty's key, as <namespace>/<name>:<key> in the
-  # fleet namespace, or none when openresty takes no key (its default; see
-  # docs/openresty.md "Turn on API keys").
-  upstreamAuthSecretRef: none
-
 swiss:
   rbacScope: cluster
   # The site profile written for swissd once, when catalog-mirror is on and no
