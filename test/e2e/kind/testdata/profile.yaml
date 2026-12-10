@@ -20,3 +20,6 @@ route:
   nginxConfigMap: llm-route/openresty-conf
   nginxService: llm-route/openresty
   nginxPort: 8080
+# A kind cluster has no GPU resources.
+nodes:
+  gpus: []
