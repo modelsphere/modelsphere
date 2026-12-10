@@ -530,14 +530,16 @@ higress:
     cutoff: {}
 
   # Plugin images, pulled by the gateway pods themselves (not by the node's
-  # container runtime, so node registry mirrors do not apply).
+  # container runtime, so node registry mirrors do not apply). Ours are on Docker
+  # Hub; a cluster in mainland China that cannot reach it points the two at the
+  # same tags on modelsphere.tencentcloudcr.com/4pdosc (docs/higress.md).
   plugins:
     modelRouter: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/model-router:2.0.4
     keyAuth: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/key-auth:2.0.0
     aiStatistics: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/ai-statistics:2.0.3
     aiProxy: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/ai-proxy:2.0.4
-    aiBackendRouter: oci://modelsphere.tencentcloudcr.com/4pdosc/higress-plugin-ai-backend-router:1.0.1
-    aiStreamGuard: oci://modelsphere.tencentcloudcr.com/4pdosc/higress-plugin-ai-stream-guard:1.0.1
+    aiBackendRouter: oci://docker.io/4pdosc/higress-plugin-ai-backend-router:1.0.1
+    aiStreamGuard: oci://docker.io/4pdosc/higress-plugin-ai-stream-guard:1.0.1
 
 # swissd's RBAC, the swiss chart's rbac.scope.
 #   cluster     one ClusterRole. Simpler: any namespace works and none has to
