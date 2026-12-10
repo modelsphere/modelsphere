@@ -156,6 +156,13 @@ It is on by default (`higress.backendRouter.spill`). What that costs:
   so check a new URL on a test cluster first. All six plugins are always
   deployed, `ai-backend-router` included, so its image must be reachable from
   the gateway pods even before any fleet exists.
+- **Where the plugins come from.** The four upstream plugins from Higress's own
+  registry. `ai-backend-router` and `ai-stream-guard` are ours and follow
+  `registry`, like every other image of ours: `registry: 4pdosc` takes them from
+  Docker Hub, `registry: modelsphere.tencentcloudcr.com/4pdosc` from the TCR
+  mirror in mainland China (same tags, same digests). Their tags are
+  `versions.higressAiBackendRouter` / `versions.higressAiStreamGuard`; a URL in
+  `higress.plugins.*` overrides both.
 - **No console.** The umbrella `higress` chart always installs it, and the
   console creates a `key-auth.internal` plugin and an Ingress `default` that
   serves its page on `/` of the data-plane port, and resets key-auth's

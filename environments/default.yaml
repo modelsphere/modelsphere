@@ -2,7 +2,13 @@
 # registry that carries it, just a different prefix, so one value covers all of
 # them:
 #   4pdosc/autoconfig                      public (Docker Hub)
+#   modelsphere.tencentcloudcr.com/4pdosc/autoconfig
+#                                          public mirror in mainland China (Tencent
+#                                          TCR): same tags, same digests
 #   <internal-registry>/team/autoconfig    an internal mirror of the same images
+#
+# Docker Hub or TCR for the whole stack is this one line -- the Higress gateway's
+# wasm plugins of ours (higress.plugins) follow it too.
 #
 # Defaults to the public address: whoever has this repo is not necessarily on an
 # internal network, so the default should serve them. A cluster behind one
@@ -180,6 +186,10 @@ versions:
   # modelsphere/helm-charts: the gateway-wide plugin config on that gateway.
   # Needs an autoconfig with the ModelFleet and APIConsumer controllers.
   higressLlm: "0.1.1"
+  # Our two Higress plugins (modelsphere/higress), wasm images under `registry`
+  # like every other image of ours: oci://<registry>/higress-plugin-<name>:<tag>.
+  higressAiBackendRouter: "1.0.1"
+  higressAiStreamGuard: "1.0.1"
 
 # ---------------------------------------------------------------- namespaces
 namespaces:
@@ -530,14 +540,18 @@ higress:
     cutoff: {}
 
   # Plugin images, pulled by the gateway pods themselves (not by the node's
-  # container runtime, so node registry mirrors do not apply).
+  # container runtime, so node registry mirrors do not apply). The four upstream
+  # ones from Higress's registry. Ours (aiBackendRouter, aiStreamGuard) are left
+  # empty: they are taken from `registry` at versions.higressAi*, so choosing
+  # Docker Hub or the TCR mirror for the whole stack is the one `registry` line.
+  # A URL set here wins.
   plugins:
     modelRouter: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/model-router:2.0.4
     keyAuth: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/key-auth:2.0.0
     aiStatistics: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/ai-statistics:2.0.3
     aiProxy: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/ai-proxy:2.0.4
-    aiBackendRouter: oci://modelsphere.tencentcloudcr.com/4pdosc/higress-plugin-ai-backend-router:1.0.1
-    aiStreamGuard: oci://modelsphere.tencentcloudcr.com/4pdosc/higress-plugin-ai-stream-guard:1.0.1
+    aiBackendRouter: ""
+    aiStreamGuard: ""
 
 # swissd's RBAC, the swiss chart's rbac.scope.
 #   cluster     one ClusterRole. Simpler: any namespace works and none has to
