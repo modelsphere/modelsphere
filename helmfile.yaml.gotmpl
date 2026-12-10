@@ -775,23 +775,18 @@ releases:
     chart: {{ template "chartref" (dict "local" $local "name" "autoconfig" "ver" .Values.versions.autoconfig "fallback" "modelsphere/autoconfig") }}
     version: {{ .Values.versions.autoconfig | quote }}
     installed: {{ .Values.enabled.autoconfig }}
-{{- if or .Values.enabled.kubePrometheusStack .Values.enabled.higress }}
-    needs:
-{{- end }}
 {{- if .Values.enabled.kubePrometheusStack }}
+    needs:
       # Renders a ServiceMonitor; that CRD ships with kube-prometheus-stack.
       # Losing autoconfig is not a lone missing pod: it is the controller that
       # writes each CART's workers.yaml from its ModelRoute, so every CART then
       # crash-loops on "Failed to read config file /workspace/configs/workers.yaml".
       - {{ .Values.namespaces.monitoring }}/kube-prometheus-stack
 {{- end }}
-{{- if .Values.enabled.higress }}
-      # The WasmPlugin CRD comes with higress-core. With it in place when
-      # autoconfig starts, autoconfig watches key-auth and adds its consumer list
-      # within one event; started earlier, it finds key-auth on its next
-      # periodic pass instead. higress-llm in turn needs autoconfig.
-      - {{ .Values.namespaces.higress }}/higress
-{{- end }}
+    # Deliberately not after higress: a higress release that fails (its chart
+    # repository unreachable, a CRD clash) would then hold back autoconfig and
+    # with it every CART. autoconfig started before the WasmPlugin CRD exists
+    # finds key-auth on its next periodic pass; higress-llm needs autoconfig.
     labels:
       tier: llmgate
       part: product
@@ -837,6 +832,16 @@ releases:
     # Only when installed: the patch fails without the deployment, and this
     # keeps it out of any event helmfile fires for a release it deletes.
     hooks:
+      # The chart merges the live higress-config over its values, live first,
+      # so a changed idleTimeoutSeconds would never land; the script deletes
+      # the ConfigMap when its value differs and the upgrade writes it again.
+      - events: ["presync"]
+        showlogs: true
+        command: "sh"
+        args:
+          - llmgateway/higress-idle-timeout.sh
+          - {{ .Values.namespaces.higress | quote }}
+          - {{ int64 .Values.higress.gateway.idleTimeoutSeconds | quote }}
       # The chart has no value for the gateway's terminationGracePeriodSeconds,
       # and the default 30s ends every stream still open when a pod is replaced
       # (EXIT_ON_ZERO_ACTIVE_CONNECTIONS only waits within that bound). The

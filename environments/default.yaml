@@ -506,9 +506,11 @@ higress:
   # without a release). Which consumers may call a model is the ModelFleet's
   # spec.gateway.authConsumers.
 
-  # false: a route without an allow list is open. Set true only once every
-  # ModelFleet names its consumers and every existing client has one.
-  globalAuth: false
+  # true: every request needs a valid key; a ModelFleet without authConsumers
+  # takes any consumer's key. false leaves such a fleet open to keyless
+  # requests, which ai-proxy then forwards with openresty's own key, through a
+  # NodePort every node answers on.
+  globalAuth: true
 
   # Models are not listed here. Each model clients can ask for is a ModelFleet
   # (routing.modelsphere.dev/v1alpha1, a single member for single-hardware
