@@ -179,7 +179,7 @@ versions:
   higress: "2.2.6"
   # modelsphere/helm-charts: the gateway-wide plugin config on that gateway.
   # Needs an autoconfig with the ModelFleet and APIConsumer controllers.
-  higressLlm: "0.1.0"
+  higressLlm: "0.1.1"
 
 # ---------------------------------------------------------------- namespaces
 namespaces:
@@ -535,8 +535,8 @@ higress:
     keyAuth: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/key-auth:2.0.0
     aiStatistics: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/ai-statistics:2.0.3
     aiProxy: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/ai-proxy:2.0.4
-    aiBackendRouter: oci://modelsphere.tencentcloudcr.com/4pdosc/higress-plugin-ai-backend-router:1.0.0
-    aiStreamGuard: oci://modelsphere.tencentcloudcr.com/4pdosc/higress-plugin-ai-stream-guard:1.0.0
+    aiBackendRouter: oci://modelsphere.tencentcloudcr.com/4pdosc/higress-plugin-ai-backend-router:1.0.1
+    aiStreamGuard: oci://modelsphere.tencentcloudcr.com/4pdosc/higress-plugin-ai-stream-guard:1.0.1
 
 # swissd's RBAC, the swiss chart's rbac.scope.
 #   cluster     one ClusterRole. Simpler: any namespace works and none has to
