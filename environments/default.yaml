@@ -487,10 +487,10 @@ llmGateway:
 higress:
   gateway:
     replicas: 2
-    # Clients reach it through the cluster's Gateway, the same edge as openresty:
-    # gateway-api/openresty/httproute-higress.yaml sends /v1/ here and leaves
-    # /<route>/ on openresty. NodePort puts a second edge on every node instead;
-    # httpNodePort/httpsNodePort fix its ports (empty: Kubernetes picks).
+    # Clients reach it through the cluster's Gateway:
+    # gateway-api/openresty/httproute-higress.yaml sends /v1 here. NodePort is
+    # for a cluster without a Gateway; httpNodePort/httpsNodePort fix its ports
+    # (empty: Kubernetes picks).
     serviceType: ClusterIP
     httpNodePort: ""
     httpsNodePort: ""

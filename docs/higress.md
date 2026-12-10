@@ -1,8 +1,7 @@
 # Higress: an OpenAI-compatible entry in front of openresty
 
-openresty routes by path: a model is reached at `/<route>/v1/...`. Higress adds
-the entry clients expect from an OpenAI-compatible API: they call `/v1/...`
-with the model in the request body, and Higress
+Higress is the entry clients call: an OpenAI-compatible API at `/v1/...`, with
+the model in the request body. Higress
 
 1. reads `model` from the body (`model-router`) and picks that model's route;
 2. authenticates the caller's API key and checks the model's allow list (`key-auth`);
@@ -47,11 +46,9 @@ It is on in `environments/default.yaml`. In your environment file you only set
 what differs.
 
 **Reaching it.** The gateway Service is `ClusterIP`: clients come in through
-the cluster's Gateway, the same edge as openresty, so there is one address.
-Apply `gateway-api/openresty/httproute-higress.yaml` and
-`referencegrant-higress.yaml` next to the openresty route (same hostname):
-`/v1/...` goes to Higress, every other path, `/<route>/v1/...` included, stays on
-openresty. The Gateway's own stream idle timeout (cilium-operator's
+the cluster's Gateway at `https://<host>/v1`. Apply
+`gateway-api/openresty/httproute-higress.yaml` and `referencegrant-higress.yaml`
+with the Gateway's other objects (same hostname as its HTTPRoute). The Gateway's own stream idle timeout (cilium-operator's
 `proxy-stream-idle-timeout-seconds`, 300 s by default) also bounds a request
 through Higress: raise it to at least `idleTimeoutSeconds`, or a non-streaming
 answer longer than that is cut by the Gateway. A cluster without a Gateway sets
