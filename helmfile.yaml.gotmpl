@@ -126,6 +126,19 @@ environments:
 {{- if and .Values.enabled.higress (not (semverCompare ">=0.5.0-0" (toString .Values.versions.autoconfig))) }}
 {{-   fail (printf "enabled.higress needs autoconfig 0.5.0 or later (versions.autoconfig is %v): earlier releases do not add key-auth's consumer list, and key-auth without it rejects every request on the gateway." .Values.versions.autoconfig) }}
 {{- end }}
+{{- /* The console's model services write ModelFleets for autoconfig to route
+       through higress, from a page the console loads as a plugin. */}}
+{{- if .Values.enabled.inferenceFleets }}
+{{-   if not (and .Values.enabled.console .Values.enabled.higress .Values.enabled.autoconfig) }}
+{{-     fail "enabled.inferenceFleets needs enabled.console, enabled.higress and enabled.autoconfig: it is a console page that creates ModelFleets, which autoconfig publishes on the higress gateway." }}
+{{-   end }}
+{{-   if not (semverCompare ">=0.3.0" (toString .Values.versions.console)) }}
+{{-     fail (printf "enabled.inferenceFleets needs console 0.3.0 or later (versions.console is %v): earlier charts have no Plugin or ReverseProxy CRD to register it with." .Values.versions.console) }}
+{{-   end }}
+{{-   if kindIs "invalid" .Values.inferenceFleets.authConsumers }}
+{{-     fail "enabled.inferenceFleets needs inferenceFleets.authConsumers: the APIConsumer names allowed on every service it creates ([\"*\"] for public). Without it fleetd refuses to create any." }}
+{{-   end }}
+{{- end }}
 {{- /* swissd deploys from catalog-mirror instead of GitHub Pages. Only with
        the console it serves. */}}
 {{- $catalogMirror := and .Values.enabled.console (dig "enabled" "catalogMirror" false .Values) }}
@@ -1100,6 +1113,25 @@ releases:
       part: product
     values:
       - console/overrides.yaml.gotmpl
+
+  # The console's "model services" page and its backend fleetd
+  # (modelsphere/console-model-fleet-plugin): one ModelFleet per service, with
+  # members deployed through swissd. Off by default, see enabled.inferenceFleets.
+  - name: console-inference-fleets
+    namespace: {{ .Values.namespaces.console }}
+    chart: {{ template "chartref" (dict "local" $local "name" "console-inference-fleets" "ver" .Values.versions.inferenceFleets "fallback" "modelsphere/console-inference-fleets") }}
+    version: {{ .Values.versions.inferenceFleets | quote }}
+    installed: {{ .Values.enabled.inferenceFleets }}
+    needs:
+      # The Plugin, ReverseProxy and IAM CRDs come with the console chart.
+      - {{ .Values.namespaces.console }}/console
+      # The ModelFleet CRD comes with autoconfig.
+      - {{ .Values.namespaces.llmRoute }}/autoconfig
+    labels:
+      tier: portal
+      part: product
+    values:
+      - console/inference-fleets.yaml.gotmpl
 
   # ─────────────────────────────────────────────────────────────── gang scheduling
   # Volcano schedules an LWS leader+worker group as a unit, so a group either

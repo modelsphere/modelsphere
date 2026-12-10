@@ -1,0 +1,25 @@
+# console-inference-fleets: the console plugin that creates model services
+# (ModelFleets) and its backend fleetd. Same release namespace as the console:
+# fleetd reads swissd's key from the Secret there, and its NetworkPolicy only
+# lets the console's pods in.
+image:
+  repository: {{ .Values.registry }}/fleetd
+
+console:
+  namespace: {{ .Values.namespaces.console }}
+
+inferenceFleets:
+  namespace: {{ .Values.namespaces.llmRoute }}
+  swissBackend: swiss
+  gateway:
+    # autoconfig looks for the gateway plugins in the higress release's namespace.
+    namespace: {{ .Values.namespaces.higress }}
+    authConsumers: {{ toJson .Values.inferenceFleets.authConsumers }}
+    upstreamAuthSecretRef: {{ .Values.inferenceFleets.upstreamAuthSecretRef | quote }}
+
+# swissd is its own release in the console namespace (as for the console in
+# console/overrides.yaml.gotmpl); fleetd reads its front-proxy key directly.
+swiss:
+  endpoint: http://swissd.{{ .Values.namespaces.console }}.svc.cluster.local:80
+  apiKeyRef: swissd-auth
+  apiKeyKey: proxyKey
