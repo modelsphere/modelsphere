@@ -1,5 +1,9 @@
 VERSION ?= "87.21.0"
 
+# Keep command targets runnable even when a same-named file or directory exists.
+# In particular, dashboards/ is a real directory next to this Makefile.
+.PHONY: diff setup rules rules-dry dashboards dashboards-gen dashboards-dry dashboards-diff
+
 diff:
 	helm diff upgrade --namespace monitoring \
 		     kube-prometheus-stack oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack --version ${VERSION} -f ./overrides.yaml

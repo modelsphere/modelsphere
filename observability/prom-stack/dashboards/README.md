@@ -19,6 +19,7 @@ stack's own dashboards; every panel reads the in-cluster Prometheus
 | `llm-obs-dashboard.json` | snapshot of `build_dash.py main`, uid `llm-obs-bodylog` -- LLM inference performance |
 | `llm-gpu-dashboard.json` | snapshot of `build_dash.py gpu`, uid `llm-gpu` -- GPU hardware |
 | `h3-dashboard.json` | snapshot of `build_dash.py h3`, uid `h3-video` -- H3 video generation, only for clusters running minimax-h3 |
+| `phanmovie-m1-dashboard.json` | snapshot of `build_dash.py phanmovie-m1`, uid `phanmovie-m1-video` -- Phanmovie M1 jobs, pools, executor GPUs and health |
 
 Every dashboard hard-codes its datasource to uid `prometheus`
 (kube-prometheus-stack's default datasource), so a cluster importing them must
@@ -68,7 +69,7 @@ delete the copy.
 ```bash
 cd observability/prom-stack
 # 1. edit dashboards/build_dash.py
-make dashboards-gen     # 2. regenerate the JSON (= python3 ./dashboards/build_dash.py, all four by default)
+make dashboards-gen     # 2. regenerate the JSON (= python3 ./dashboards/build_dash.py, all five by default)
 # 3. check it (optional; the tools live in llm-monitor's grafana/, see below)
 # 4. commit build_dash.py and the JSON together, and merge to master
 make dashboards-diff    # 5. on each cluster's jump host: which CMs would change
@@ -77,9 +78,9 @@ make dashboards         #    apply -- live in about 5 seconds
 
 `build_dash.py`:
 
-- `python3 build_dash.py` -- generate all four JSON files next to the script;
+- `python3 build_dash.py` -- generate all five JSON files next to the script;
 - `python3 build_dash.py health gpu` -- only the ones named (`main`, `health`,
-  `gpu`, `h3`; an unknown name is an error);
+  `gpu`, `h3`, `phanmovie-m1`; an unknown name is an error);
 - `python3 build_dash.py --stdout main` -- print the Grafana API POST body
   (`{"dashboard":…,"overwrite":true}`) and write no file, for a cluster still
   importing through the API rather than through ConfigMaps.
@@ -142,6 +143,26 @@ Also:
   the root.
 - `h3-dashboard.json` only has data on a cluster running minimax-h3; elsewhere
   that dashboard is empty.
+- `phanmovie-m1-dashboard.json` reads the `phanmovie_*` application metrics plus
+  kube-state-metrics. Its primary layout follows H3 (`当前状态` / `积压与吞吐` /
+  `运行与健康`). The status table's `积压` column counts only `ready` (jobs
+  waiting for an Executor, unlike H3's `queued + running`; executing jobs get
+  their own column), while the stacked backlog chart still shows
+  `ready + execute`. Shared samples are deduplicated with `max` before any
+  cross-pool sum. `retained_*` values remain
+  in a collapsed row because they are retention-window gauges. The central
+  `完成量(每 10 分钟)+ 历史累计` chart uses the persistent per-pool finished
+  and submitted Counters: rate lines use the left axis, cumulative lines the
+  right. Submitted rate/cumulative lines are blue/purple, distinct from green
+  successes and red failures. Their history starts at DB migration. The
+  `任务量(随所选时间范围)` row has per-pool Instant Stat panels for submitted,
+  succeeded and failed jobs, using
+  `phanmovie_pool_jobs_{submitted,finished}_total` at both ends of `$__range`.
+  The table's `错误24h` uses `phanmovie_pool_completed_24h{status="failed"}`:
+  a fixed rolling 24h gauge by `finished_at`, independent of the selected range.
+  Cumulative counters start at DB migration; 24h history is backfilled only from
+  terminal records still retained at that migration. Router cells stay blank
+  because it exposes no per-pool application metrics.
 
 ## The `service` label has two spellings (read before editing a panel)
 
