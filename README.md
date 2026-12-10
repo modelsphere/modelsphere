@@ -103,7 +103,7 @@ Exposing that outside the cluster is a Gateway, an Ingress or a Service of your 
 | Component | What it does | Repository |
 |---|---|---|
 | **Routing** | | |
-| higress (optional) | OpenAI-compatible entry in front of the router: clients call `/v1/...` with the model in the body, each with their own API key; per-caller token metrics and tiered failover across a model's backends. Off by default | [higress](https://github.com/modelsphere/higress) |
+| higress | OpenAI-compatible entry in front of the router: clients call `/v1/...` with the model in the body, each with their own API key; per-caller token metrics and tiered failover across a model's backends | [higress](https://github.com/modelsphere/higress) |
 | llm-openresty | Session-affinity router: pins a conversation to the backend that already holds its context | [llm-openresty](https://github.com/modelsphere/llm-openresty) |
 | cache_aware_router (CART) | Routes each request to the replica holding the longest matching prefix | [cache_aware_router](https://github.com/modelsphere/cache_aware_router) |
 | autoconfig | Operator that keeps the routing layer's config in step with the backends that exist | [autoconfig](https://github.com/modelsphere/autoconfig) |
@@ -125,7 +125,7 @@ Exposing that outside the cluster is a Gateway, an Ingress or a Service of your 
 | [`docs/install.md`](docs/install.md) | the complete install: preparing the machines, creating the Kubernetes cluster, and installing the stack on it -- with the air-gapped path and the detail on each step linked from there |
 | [`docs/offline-ascend-walkthrough.md`](docs/offline-ascend-walkthrough.md) | one complete offline install, step by step: four Ascend 910B4 servers, from bare machines to GLM-5.3-Flash deployed from the console |
 | [`docs/configuration.md`](docs/configuration.md) | what to change once it runs, and where: the cluster's environment file against a model's values file, with the guides for models, routing and rate limits, CART, autoscaling and rolling updates linked from there |
-| [`docs/higress.md`](docs/higress.md) | the optional OpenAI-compatible entry: turning it on, adding a model (ModelFleet) and a caller (APIConsumer), and what each gateway plugin does |
+| [`docs/higress.md`](docs/higress.md) | the OpenAI-compatible entry: turning it on, adding a model (ModelFleet) and a caller (APIConsumer), and what each gateway plugin does |
 | [`docs/console.md`](docs/console.md) | opening the portal the first time: the address, the first login, and what the Model Serving pages need |
 | [`docker/README.md`](docker/README.md) | the same stack without Kubernetes: the routing layer as containers and one engine container per GPU server, on NVIDIA or Ascend hardware |
 
