@@ -105,6 +105,12 @@ set as `decisionGen.env` in the values of the `llm-slo` release
 | `SCALE_DOWN_COOLDOWN_S` | `1800` | Minimum seconds between a change and a scale-down |
 | `SCALE_DOWN_COMFORT_S` | `1200` | How long targets must be met comfortably before a scale-down |
 | `REJECTION_THRESHOLD` | `0.05` | Share of `429`s that triggers an immediate scale-up |
+| `LOG_STALE_S` | `90` | Every model holds at its current count while the newest request log record is older than this. Prometheus must scrape bodylog-exporter, or nothing scales |
+
+ModelFleet traffic weights are not an environment variable: set
+`decisionGen.trafficPolicyMode` (`off`, `dry-run`, `apply`) in the same values.
+The default, `dry-run`, shows the computed weights on decision-gen's `/fleets`
+and never writes them.
 
 ```yaml
 # llm-operator/llmslo-images.yaml.gotmpl

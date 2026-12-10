@@ -150,7 +150,7 @@ versions:
   vllm: "0.9.11"
 
   llmOperator: "0.5.1"
-  llmslo: "0.3.9"               # decision-gen 0.8.1. Apply its CRDs first, see
+  llmslo: "0.5.0"               # decision-gen 0.9.0. Apply its CRDs first, see
                                 # docs/rolling-updates.md. Older charts own the
                                 # namespace; the presync hook keeps it on upgrade
   sloApi: "0.3.0"               # 0.2.0 asks the API server which group it
