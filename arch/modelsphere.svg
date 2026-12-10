@@ -54,6 +54,9 @@
   <path d="M28,162 C28,142 64,142 64,162" fill="none" stroke="#57606a" stroke-width="1.4"/>
   <text class="cap" x="46" y="182" text-anchor="middle">client</text>
   <path class="flow" d="M71,146 C109.0,146 109.0,69.0 147,69.0"/>
+  <text class="lbl" x="104" y="84" text-anchor="middle">/v1</text>
+  <path class="flow" d="M71,152 C109.0,152 109.0,117.0 147,117.0"/>
+  <text class="lbl" x="104" y="166" text-anchor="middle">/&lt;route&gt;</text>
   <path class="flow" d="M244.0,86 L244.0,95"/>
   <path class="flow" d="M244.0,134 L244.0,143"/>
   <path class="flow" d="M341,165.0 C388.0,165.0 388.0,144.0 435,144.0"/>

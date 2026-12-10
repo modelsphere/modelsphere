@@ -44,13 +44,18 @@ owned any rule, each `helm upgrade` would drop the ones autoconfig wrote.
 ## Settings
 
 It is on in `environments/default.yaml`. In your environment file you only set
-what differs, for example a fixed NodePort:
+what differs.
 
-```yaml
-higress:
-  gateway:
-    httpNodePort: 31080          # optional
-```
+**Reaching it.** The gateway Service is `ClusterIP`: clients come in through
+the cluster's Gateway, the same edge as openresty, so there is one address.
+Apply `gateway-api/openresty/httproute-higress.yaml` and
+`referencegrant-higress.yaml` next to the openresty route (same hostname):
+`/v1/...` goes to Higress, every other path, `/<route>/v1/...` included, stays on
+openresty. The Gateway's own stream idle timeout (cilium-operator's
+`proxy-stream-idle-timeout-seconds`, 300 s by default) also bounds a request
+through Higress: raise it to at least `idleTimeoutSeconds`, or a non-streaming
+answer longer than that is cut by the Gateway. A cluster without a Gateway sets
+`higress.gateway.serviceType: NodePort` (optionally `httpNodePort`).
 
 To leave it out, set `enabled.higress: false`. An offline environment
 (`registryMode: mirror` or `rewrite`) has to: the gateway fetches its wasm
@@ -118,7 +123,7 @@ the whole config on a duplicate credential.
 Check it:
 
 ```bash
-curl http://<node>:<httpNodePort>/v1/chat/completions \
+curl https://<gateway host>/v1/chat/completions \
   -H 'Authorization: Bearer sk-tenant-a' -H 'Content-Type: application/json' \
   -d '{"model":"qwen-trial","messages":[{"role":"user","content":"hi"}],"max_tokens":32}'
 ```

@@ -39,13 +39,13 @@ gateway:
         port: 80
         protocol: TCP
         targetPort: 80
-{{- if $g.httpNodePort }}
+{{- if and $g.httpNodePort (ne $g.serviceType "ClusterIP") }}
         nodePort: {{ $g.httpNodePort }}
 {{- end }}
       - name: https
         port: 443
         protocol: TCP
         targetPort: 443
-{{- if $g.httpsNodePort }}
+{{- if and $g.httpsNodePort (ne $g.serviceType "ClusterIP") }}
         nodePort: {{ $g.httpsNodePort }}
 {{- end }}
