@@ -104,7 +104,7 @@ curl http://127.0.0.1:8080/qwen/v1/chat/completions \
 | 组件 | 功能 | 仓库 |
 |---|---|---|
 | **路由** | | |
-| higress（可选） | 路由器前面的 OpenAI 兼容入口：客户端调用 `/v1/...`，在请求体里指定模型，每个调用方用自己的 API key；按调用方统计 token、在模型的多个后端之间分层故障切换，并截断陷入复读循环的流式输出。默认关闭 | [higress](https://github.com/modelsphere/higress) |
+| higress（可选） | 路由器前面的 OpenAI 兼容入口：客户端调用 `/v1/...`，在请求体里指定模型，每个调用方用自己的 API key；按调用方统计 token，并在模型的多个后端之间分层故障切换。默认关闭 | [higress](https://github.com/modelsphere/higress) |
 | llm-openresty | 会话亲和路由器：将一段对话固定到已持有其上下文的后端 | [llm-openresty](https://github.com/modelsphere/llm-openresty) |
 | cache_aware_router (CART) | 将每个请求路由到持有最长匹配前缀的副本 | [cache_aware_router](https://github.com/modelsphere/cache_aware_router) |
 | autoconfig | Operator，使路由层的配置与实际存在的后端保持同步 | [autoconfig](https://github.com/modelsphere/autoconfig) |

@@ -103,7 +103,7 @@ Exposing that outside the cluster is a Gateway, an Ingress or a Service of your 
 | Component | What it does | Repository |
 |---|---|---|
 | **Routing** | | |
-| higress (optional) | OpenAI-compatible entry in front of the router: clients call `/v1/...` with the model in the body, each with their own API key; per-caller token metrics, tiered failover across a model's backends, and a cut for streams stuck in a repetition loop. Off by default | [higress](https://github.com/modelsphere/higress) |
+| higress (optional) | OpenAI-compatible entry in front of the router: clients call `/v1/...` with the model in the body, each with their own API key; per-caller token metrics and tiered failover across a model's backends. Off by default | [higress](https://github.com/modelsphere/higress) |
 | llm-openresty | Session-affinity router: pins a conversation to the backend that already holds its context | [llm-openresty](https://github.com/modelsphere/llm-openresty) |
 | cache_aware_router (CART) | Routes each request to the replica holding the longest matching prefix | [cache_aware_router](https://github.com/modelsphere/cache_aware_router) |
 | autoconfig | Operator that keeps the routing layer's config in step with the backends that exist | [autoconfig](https://github.com/modelsphere/autoconfig) |
