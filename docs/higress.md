@@ -28,7 +28,8 @@ environment, see below). Two releases: `higress` (the
 `higress-core` chart: gateway and controller, no console) and `higress-llm`
 (`modelsphere/higress-llm` from
 [helm-charts](https://github.com/modelsphere/helm-charts/tree/main/charts/higress-llm):
-the six plugins and the spill EnvoyFilter, with their gateway-wide settings
+the six plugins, the spill EnvoyFilter and one that strips gateway-only
+headers (`x-mse-consumer`, the routing headers) from every request, with their gateway-wide settings
 only).
 
 **Models are not configured here.** Each model clients can ask for is a

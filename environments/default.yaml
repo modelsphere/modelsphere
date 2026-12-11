@@ -185,7 +185,9 @@ versions:
   higress: "2.2.6"
   # modelsphere/helm-charts: the gateway-wide plugin config on that gateway.
   # Needs an autoconfig with the ModelFleet and APIConsumer controllers.
-  higressLlm: "0.1.1"
+  # 0.1.2 strips the headers only the gateway may set (x-mse-consumer and the
+  # routing headers) from every request before the plugins.
+  higressLlm: "0.1.2"
   # Our two Higress plugins (modelsphere/higress), wasm images under `registry`
   # like every other image of ours: oci://<registry>/higress-plugin-<name>:<tag>.
   higressAiBackendRouter: "1.0.1"
