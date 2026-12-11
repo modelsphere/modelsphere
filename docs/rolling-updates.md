@@ -13,10 +13,14 @@ its chart defaults. The engine needs two extra values, set once per model.
 | openresty | `make helm-apply SELECTOR=name=openresty` | No | Bump `versions.openresty` (the sidecars follow `versions.autoconfig`) |
 | autoconfig | `make helm-apply SELECTOR=name=autoconfig` | No | Apply CRDs first; don't roll it together with a model |
 | bodylog, bodylog-exporter | `make helm-apply SELECTOR=name=bodylog` (or `bodylog-exporter`) | No (records can be lost, not requests) | Nothing |
-| llmscaleoperator, llm-slo | `make helm-apply SELECTOR=name=<release>` | Not on the request path | Apply llm-slo CRDs first; avoid traffic peaks |
+| llmscaleoperator, llm-slo | `make helm-apply SELECTOR=name=<release>` | Not on the request path | Apply llm-slo CRDs first; avoid traffic peaks. Upgrade llm-slo only this way, see below |
 
 Models are updated with `helm upgrade`; the other components with
-`make helm-apply`. Always pass the model's whole values file with `-f`, not
+`make helm-apply`. **Never upgrade llm-slo with a plain `helm upgrade`.**
+Chart 0.3.2 and older own the `llm-scaler` namespace, and later charts don't
+render it, so helm deletes the namespace and everything in it. The helmfile's
+presync hook marks it `helm.sh/resource-policy=keep` first; `helm upgrade`
+skips that hook. Always pass the model's whole values file with `-f`, not
 `--reuse-values`: that replays only last time's values and leaves out keys a
 newer chart added.
 
