@@ -1,8 +1,9 @@
 # The entry clients call: /v1/... on the Gateway goes to Higress (model in the
-# body, a key per caller, see docs/higress.md). httproute-openresty.yaml keeps
+# body, a key per caller, see docs/higress.md). ../openresty/httproute-openresty.yaml keeps
 # the other paths for clients of earlier releases; across routes on one
 # hostname the longer path prefix wins, so the two do not overlap.
 #
+# Apply after ../openresty/, and only on a cluster running Higress (enabled.higress).
 # Same hostname as httproute-openresty.yaml (set both per cluster). Higress
 # lives in another namespace: referencegrant-higress.yaml lets this route name
 # its Service.

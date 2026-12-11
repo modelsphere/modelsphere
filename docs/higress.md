@@ -46,9 +46,12 @@ It is on in `environments/default.yaml`. In your environment file you only set
 what differs.
 
 **Reaching it.** The gateway Service is `ClusterIP`: clients come in through
-the cluster's Gateway at `https://<host>/v1`. Apply
-`gateway-api/openresty/httproute-higress.yaml` and `referencegrant-higress.yaml`
-with the Gateway's other objects (same hostname as its HTTPRoute). The Gateway's own stream idle timeout (cilium-operator's
+the cluster's Gateway at `https://<host>/v1`. After the Gateway's own objects
+([install step 7](install.md#7-gateway-objects)), set the hostname in
+`gateway-api/higress/httproute-higress.yaml` to the openresty route's and apply
+`kubectl apply -f gateway-api/higress/`. It is a directory of its own so that a
+cluster without Higress (an offline one) applies `gateway-api/openresty/` as
+before. The Gateway's own stream idle timeout (cilium-operator's
 `proxy-stream-idle-timeout-seconds`, 300 s by default) also bounds a request
 through Higress: raise it to at least `idleTimeoutSeconds`, or a non-streaming
 answer longer than that is cut by the Gateway. A cluster without a Gateway sets

@@ -488,7 +488,7 @@ higress:
   gateway:
     replicas: 2
     # Clients reach it through the cluster's Gateway:
-    # gateway-api/openresty/httproute-higress.yaml sends /v1 here. NodePort is
+    # gateway-api/higress/httproute-higress.yaml sends /v1 here. NodePort is
     # for a cluster without a Gateway; httpNodePort/httpsNodePort fix its ports
     # (empty: Kubernetes picks).
     serviceType: ClusterIP
