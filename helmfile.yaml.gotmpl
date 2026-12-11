@@ -787,6 +787,18 @@ releases:
     # repository unreachable, a CRD clash) would then hold back autoconfig and
     # with it every CART. autoconfig started before the WasmPlugin CRD exists
     # finds key-auth on its next periodic pass; higress-llm needs autoconfig.
+{{- if semverCompare ">=0.5.2-0" .Values.versions.autoconfig }}
+    hooks:
+      # helm leaves crds/ alone on upgrade. 0.5.2's controllers need
+      # APIConsumer.spec.models, so an existing cluster must have applied the
+      # new CRDs by hand first; a first install is let through.
+      - events: ["presync"]
+        showlogs: true
+        command: "sh"
+        args:
+          - llmgateway/autoconfig-crds-check.sh
+          - {{ .Values.namespaces.llmRoute | quote }}
+{{- end }}
     labels:
       tier: llmgate
       part: product

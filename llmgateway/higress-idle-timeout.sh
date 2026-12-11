@@ -12,15 +12,22 @@ set -eu
 ns=$1
 want=$2
 
-data=$(kubectl -n "$ns" get configmap higress-config --ignore-not-found \
-  -o jsonpath='{.data.higress}')
+if [ -z "$(kubectl -n "$ns" get configmap higress-config --ignore-not-found -o name)" ]; then
+  echo "higress-config not there yet: nothing to do (the install renders it from values)"
+  exit 0
+fi
+data=$(kubectl -n "$ns" get configmap higress-config -o jsonpath='{.data.higress}')
+# The chart writes block style with two-space indent. Anything else (flow style,
+# other indentation, no downstream.idleTimeout at all) parses as empty, and an
+# empty value is treated as wrong rather than as "nothing to do": the merge
+# would keep whatever that copy holds.
 cur=$(printf '%s\n' "$data" | awk '
   /^[^ ]/ { ds = ($0 ~ /^downstream:/); next }
   ds && /^  idleTimeout:/ { sub(/^  idleTimeout:[ ]*/, ""); gsub(/["'\'']/, ""); print; exit }')
 
-if [ -z "$cur" ] || [ "$cur" = "$want" ]; then
-  echo "higress-config downstream.idleTimeout: ${cur:-unset}, want $want: nothing to do"
+if [ "$cur" = "$want" ]; then
+  echo "higress-config downstream.idleTimeout: $cur, want $want: nothing to do"
   exit 0
 fi
-echo "higress-config downstream.idleTimeout is $cur, want $want: deleting the ConfigMap so the chart renders it again"
+echo "higress-config downstream.idleTimeout is ${cur:-unreadable}, want $want: deleting the ConfigMap so the chart renders it again"
 kubectl -n "$ns" delete configmap higress-config
