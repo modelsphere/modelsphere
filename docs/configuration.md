@@ -30,3 +30,8 @@ Most day-to-day changes are to a model's values file.
 - Check that `ENV` and `kubectl config current-context` point at the same
   cluster; nothing checks this for you.
 - Upgrade with the full values file (`-f`), not `--reuse-values`.
+- A cluster installed before Higress gets it on its next apply: `enabled.higress`
+  is on by default (set it to `false` in the environment file to keep it off),
+  and `versions.autoconfig` moves to 0.5.2. Apply autoconfig's CRDs by hand
+  first, since `helm upgrade` does not update `crds/`; see
+  [higress.md](higress.md).

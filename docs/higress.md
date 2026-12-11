@@ -93,7 +93,8 @@ YAML
 Clients send the key as `Authorization: Bearer <key>`. The keys end up in plain
 text in the key-auth WasmPlugin (its config is pushed to the data plane as is).
 Which consumers may call a model is the fleet's `spec.gateway.authConsumers` (a
-name with no APIConsumer is denied); openresty's key is the Secret named by
+fleet naming a consumer that key-auth does not define is not published; see
+`globalAuth` below); openresty's key is the Secret named by
 `spec.gateway.upstreamAuthSecretRef`, so it is not in any values file. A fleet's
 `spec.gateway.namespace` must be the namespace of this release
 (`namespaces.higress`): autoconfig looks for the plugins there, and a fleet
@@ -112,9 +113,9 @@ refuses a config without the list and fails closed, for the whole gateway, so
 autoconfig adds an empty one when it is missing. This needs autoconfig 0.5.0 or
 later (the helmfile refuses an older `versions.autoconfig`): an earlier release
 never adds the list, and the gateway stays closed. The helmfile installs
-`higress` (which brings the WasmPlugin CRD), then autoconfig, then
-`higress-llm`: until autoconfig adds the list, key-auth rejects every request on
-the gateway. With the CRD already there autoconfig sees key-auth appear and adds
+`higress-llm` after both `higress` (which brings the WasmPlugin CRD) and
+autoconfig; autoconfig itself does not wait for `higress`. Until autoconfig adds
+the list, key-auth rejects every request on the gateway. With the CRD already there autoconfig sees key-auth appear and adds
 the list: measured about 5 s for the first key-auth after autoconfig starts (its
 watch is set up on that first event) and about 0.3 s after that. An autoconfig
 started before Higress picks key-auth up on its next periodic pass instead,
@@ -183,7 +184,10 @@ It is on by default (`higress.backendRouter.spill`). What that costs:
   rule for every fleet, so each fleet is checked anyway. `authConsumers` names
   who may call; left out or empty, it renders `allow: []` and every caller gets
   403. `["*"]` writes no rule, and only that makes a fleet public. A fleet
-  naming a consumer that no APIConsumer defines is not published at all.
+  naming a consumer that key-auth does not define is not published: its
+  `GatewaySynced` condition is `False` (`ResolveError`) and names the unknown
+  consumers, so a typo never becomes a route that answers 403 to everyone. A
+  fleet that was already published keeps serving its last good rules.
 - **Metrics are per gateway pod.** `ai-statistics` counters live in each pod's
   memory: aggregate with `sum by (...) (increase(...))`. For billing use the
   per-request `ai_log` in the access log.
