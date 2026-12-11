@@ -149,7 +149,9 @@ versions:
   # 0.5.0 adds the ModelFleet/APIConsumer controllers and key-auth's consumer
   # list that enabled.higress needs (the helmfile refuses an older one). On an
   # existing cluster apply its CRDs by hand before upgrading (docs/higress.md).
-  autoconfig: "0.5.1"
+  # 0.5.2 adds per-consumer model bindings (APIConsumer spec.models); its
+  # CRDs change, so apply them by hand on an existing cluster first.
+  autoconfig: "0.5.2"
   # The inference engines. They are charts of ours like any other here: a
   # `models:` entry picks WHICH engine it wants, not which version, so the repo
   # governs that the way it does for everything else. The bundle pulls both, in
