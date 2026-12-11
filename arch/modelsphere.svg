@@ -26,12 +26,14 @@
   <text class="cap" x="540.0" y="202" text-anchor="middle">engine pod</text>
   <rect x="660" y="74" width="200" height="140" rx="8" fill="#ffffff" stroke="#e1e4e8" stroke-dasharray="4 4"/>
   <text class="cap" x="760.0" y="202" text-anchor="middle">engine pod</text>
-  <rect class="box" x="152" y="74" width="184" height="40"/>
-  <text class="n" x="244.0" y="98.5" text-anchor="middle">llm-openresty</text>
-  <rect class="box" x="152" y="134" width="184" height="40"/>
-  <text class="n" x="244.0" y="158.5" text-anchor="middle">cache_aware_router</text>
-  <rect class="box" x="152" y="194" width="184" height="40" stroke="#8250df"/>
-  <text class="n" x="244.0" y="218.5" text-anchor="middle" fill="#8250df">autoconfig</text>
+  <rect class="box" x="152" y="52" width="184" height="34"/>
+  <text class="n" x="244.0" y="73.5" text-anchor="middle">higress</text>
+  <rect class="box" x="152" y="100" width="184" height="34"/>
+  <text class="n" x="244.0" y="121.5" text-anchor="middle">llm-openresty</text>
+  <rect class="box" x="152" y="148" width="184" height="34"/>
+  <text class="n" x="244.0" y="169.5" text-anchor="middle">cache_aware_router</text>
+  <rect class="box" x="152" y="202" width="184" height="34" stroke="#8250df"/>
+  <text class="n" x="244.0" y="223.5" text-anchor="middle" fill="#8250df">autoconfig</text>
   <rect class="box" x="458" y="98" width="164" height="38"/>
   <text class="n" x="540.0" y="121.5" text-anchor="middle">sglang</text>
   <rect class="box" x="458" y="150" width="164" height="38"/>
@@ -51,9 +53,10 @@
   <circle cx="46" cy="126" r="11" fill="none" stroke="#57606a" stroke-width="1.4"/>
   <path d="M28,162 C28,142 64,142 64,162" fill="none" stroke="#57606a" stroke-width="1.4"/>
   <text class="cap" x="46" y="182" text-anchor="middle">client</text>
-  <path class="flow" d="M71,146 C109.0,146 109.0,94.0 147,94.0"/>
-  <path class="flow" d="M244.0,119 L244.0,129"/>
-  <path class="flow" d="M341,154.0 C388.0,154.0 388.0,144.0 435,144.0"/>
+  <path class="flow" d="M71,146 C109.0,146 109.0,69.0 147,69.0"/>
+  <path class="flow" d="M244.0,86 L244.0,95"/>
+  <path class="flow" d="M244.0,134 L244.0,143"/>
+  <path class="flow" d="M341,165.0 C388.0,165.0 388.0,144.0 435,144.0"/>
   <text class="lbl" x="388" y="136" text-anchor="middle">requests</text>
   <path class="flow" d="M163.36,259 L163.36,301"/>
   <text class="lbl" x="114" y="284" text-anchor="middle">records</text>
@@ -61,7 +64,8 @@
   <text class="lbl" x="388" y="340" text-anchor="middle">metrics</text>
   <path class="ctl" d="M808.72,301 L808.72,259"/>
   <text class="lbl" x="836" y="284" text-anchor="middle">replicas</text>
-  <path class="ctl" d="M415,172.68 C378.0,172.68 378.0,214.0 341,214.0"/>
+  <path class="ctl" d="M415,172.68 C378.0,172.68 378.0,219.0 341,219.0"/>
+  <path class="ctl" d="M152,219.0 C139.0,219.0 139.0,77.0 147,77.0"/>
   <path d="M20,432 L52,432" stroke="#57606a" stroke-width="1.4" marker-end="url(#a)"/>
   <text class="lbl" x="58" y="436">requests, records</text>
   <path d="M170,432 L202,432" stroke="#8250df" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#ad)"/>

@@ -5,6 +5,7 @@
 # a 4 vCPU / 16 GB runner.
 enabled:
   cilium: false            # kind brings its own CNI
+  higress: false           # not exercised by test/e2e/kind yet
   rookCeph: false
   rookCephCluster: false
   cephCsiDrivers: false

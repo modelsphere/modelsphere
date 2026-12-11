@@ -1,0 +1,33 @@
+# The entry clients call: /v1/... on the Gateway goes to Higress (model in the
+# body, a key per caller, see docs/higress.md). ../openresty/httproute-openresty.yaml keeps
+# the other paths for clients of earlier releases; across routes on one
+# hostname the longer path prefix wins, so the two do not overlap.
+#
+# Apply after ../openresty/, and only on a cluster running Higress (enabled.higress).
+# Same hostname as httproute-openresty.yaml (set both per cluster). Higress
+# lives in another namespace: referencegrant-higress.yaml lets this route name
+# its Service.
+#
+# The Gateway's stream idle timeout (cilium-operator's
+# proxy-stream-idle-timeout-seconds) bounds a non-streaming request here too:
+# keep it at least as long as Higress's own (higress.gateway.idleTimeoutSeconds).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: higress
+  namespace: llm-route
+spec:
+  parentRefs:
+  - name: openresty
+    namespace: llm-route
+  hostnames:
+  - "llm.example.com"
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /v1
+    backendRefs:
+    - name: higress-gateway
+      namespace: higress-system
+      port: 80

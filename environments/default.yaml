@@ -2,7 +2,13 @@
 # registry that carries it, just a different prefix, so one value covers all of
 # them:
 #   4pdosc/autoconfig                      public (Docker Hub)
+#   modelsphere.tencentcloudcr.com/4pdosc/autoconfig
+#                                          public mirror in mainland China (Tencent
+#                                          TCR): same tags, same digests
 #   <internal-registry>/team/autoconfig    an internal mirror of the same images
+#
+# Docker Hub or TCR for the whole stack is this one line -- the Higress gateway's
+# wasm plugins of ours (higress.plugins) follow it too.
 #
 # Defaults to the public address: whoever has this repo is not necessarily on an
 # internal network, so the default should serve them. A cluster behind one
@@ -140,14 +146,19 @@ versions:
   # observability/grafana-victorialogs-plugin/ -- no release workflow, because
   # it holds nothing of ours.
   grafanaVictorialogsPlugin: "0.32.0"
-  autoconfig: "0.5.1"
+  # 0.5.0 adds the ModelFleet/APIConsumer controllers and key-auth's consumer
+  # list that enabled.higress needs (the helmfile refuses an older one). On an
+  # existing cluster apply its CRDs by hand before upgrading (docs/higress.md).
+  # 0.5.2 adds per-consumer model bindings (APIConsumer spec.models); its
+  # CRDs change, so apply them by hand on an existing cluster first.
+  autoconfig: "0.5.2"
   # The inference engines. They are charts of ours like any other here: a
   # `models:` entry picks WHICH engine it wants, not which version, so the repo
   # governs that the way it does for everything else. The bundle pulls both, in
   # case a site declares a model after the bundle is built -- which it will,
   # since that is the point of building one bundle for any cluster.
-  sglang: "0.9.40"
-  vllm: "0.9.11"
+  sglang: "0.9.41"
+  vllm: "0.9.12"
 
   llmOperator: "0.5.1"
   llmslo: "0.5.0"               # decision-gen 0.9.0. Apply its CRDs first, see
@@ -172,6 +183,19 @@ versions:
 
   condition2taint: "0.2.0"
   alertWebhook: "0.2.1"
+  # higress.io/helm-charts. The `higress-core` chart (gateway + controller), not
+  # the `higress` umbrella: that one always brings the console, and the console
+  # creates objects of its own on start (see llmgateway/higress.yaml.gotmpl).
+  higress: "2.2.6"
+  # modelsphere/helm-charts: the gateway-wide plugin config on that gateway.
+  # Needs an autoconfig with the ModelFleet and APIConsumer controllers.
+  # 0.1.2 strips the headers only the gateway may set (x-mse-consumer and the
+  # routing headers) from every request before the plugins.
+  higressLlm: "0.1.2"
+  # Our two Higress plugins (modelsphere/higress), wasm images under `registry`
+  # like every other image of ours: oci://<registry>/higress-plugin-<name>:<tag>.
+  higressAiBackendRouter: "1.0.1"
+  higressAiStreamGuard: "1.0.1"
 
 # ---------------------------------------------------------------- namespaces
 namespaces:
@@ -198,6 +222,7 @@ namespaces:
                                   # the release name has to stay `volcano` too.
   condition2taint: "node-problem-detector"
   alertWebhook: "monitoring"
+  higress: higress-system
 
 # ---------------------------------------------------------------- what to install
 # Anything false here is rendered but not applied. Flip a flag and re-run
@@ -255,6 +280,14 @@ enabled:
   lws: true
 
   openresty: true
+  # Higress as the OpenAI-compatible entry in front of openresty: clients call
+  # /v1/... with the model in the body; Higress picks the model's route,
+  # authenticates the caller, counts tokens and forwards to openresty. It serves
+  # a model once a ModelFleet exists for it, and a caller once an APIConsumer
+  # exists for it (both via autoconfig). Needs autoconfig and registryMode:
+  # upstream: an offline environment (mirror/rewrite) sets this to false, since
+  # the gateway fetches its wasm plugins itself.
+  higress: true
   bodylog: true
   bodylogExporter: true
   # Vector next to the bodylog pod, shipping each record into VictoriaLogs so the
@@ -452,6 +485,84 @@ llmGateway:
   # Values passed to the openresty chart as-is, over llmgateway/openresty.yaml.gotmpl,
   # e.g. replicas and resources on a small cluster (environments/kind.yaml).
   # openrestyOverrides: {}
+
+# enabled.higress only. Rendered by llmgateway/higress.yaml.gotmpl (the gateway)
+# and llmgateway/higress-llm.yaml.gotmpl (the higress-llm chart: gateway-wide plugin config). Routes
+# are written by autoconfig from ModelFleet objects; a fleet's
+# spec.gateway.namespace must be namespaces.higress.
+higress:
+  gateway:
+    replicas: 2
+    # Clients reach it through the cluster's Gateway:
+    # gateway-api/higress/httproute-higress.yaml sends /v1 here. NodePort is
+    # for a cluster without a Gateway; httpNodePort/httpsNodePort fix its ports
+    # (empty: Kubernetes picks).
+    serviceType: ClusterIP
+    httpNodePort: ""
+    httpsNodePort: ""
+    # Seconds an idle client connection is kept; a request still waiting for
+    # its first byte counts as idle. Match the longest generation openresty
+    # allows (its proxy_read_timeout).
+    idleTimeoutSeconds: 3600
+    # How long a gateway pod being replaced may keep serving the streams it
+    # already has. Same bound as above.
+    terminationGracePeriodSeconds: 3600
+  # Values passed to the higress-core chart as-is, merged last.
+  # coreOverrides: {}
+
+  # Callers are not listed here: each is an APIConsumer object with its keys in
+  # a Secret, written into key-auth by autoconfig (add a tenant or rotate a key
+  # without a release). Which consumers may call a model is the ModelFleet's
+  # spec.gateway.authConsumers.
+
+  # Keep false: autoconfig writes a key-auth rule for every fleet (no
+  # authConsumers is `allow: []`, which denies everyone) except one that asks
+  # for ["*"], which gets no rule and is public on purpose. true would put a
+  # key on those public fleets too.
+  globalAuth: false
+
+  # Models are not listed here. Each model clients can ask for is a ModelFleet
+  # (routing.modelsphere.dev/v1alpha1, a single member for single-hardware
+  # models); autoconfig turns it into an Ingress llm-fleet-<name> plus one rule
+  # in each plugin below. This release only deploys the plugins and the
+  # ai-backend-router spill EnvoyFilter.
+  backendRouter:
+    # Spilling to the next tier replays the request, so the gateway keeps every
+    # request body in memory, on every route of this gateway, up to
+    # maxRequestBodyBytes (413 above it). false: no replay (no buffer); a
+    # member's 429/5xx then reaches the client.
+    spill: true
+    # Not below the router's own limit (16 MiB, set by autoconfig): the chart
+    # refuses less.
+    maxRequestBodyBytes: 16777216
+
+  # ai-stream-guard: cuts a streamed answer stuck in a repetition loop
+  # (finish_reason content_filter), on every fleet route unless the ModelFleet sets
+  # spec.gateway.streamGuard.disabled. autoconfig copies these into each fleet's
+  # rule (a rule without detectors makes the plugin fail to load); the chart
+  # refuses an empty list.
+  streamGuard:
+    # 512 identical text chunks in a row.
+    detectors:
+      - type: repetition
+        max_period: 1
+        min_repeated_chunks: 512
+    # What the client gets on a cut; {} = finish_reason content_filter.
+    cutoff: {}
+
+  # Plugin images, pulled by the gateway pods themselves (not by the node's
+  # container runtime, so node registry mirrors do not apply). The four upstream
+  # ones from Higress's registry. Ours (aiBackendRouter, aiStreamGuard) are left
+  # empty: they are taken from `registry` at versions.higressAi*, so choosing
+  # Docker Hub or the TCR mirror for the whole stack is the one `registry` line.
+  # A URL set here wins.
+  plugins:
+    modelRouter: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/model-router:2.0.4
+    keyAuth: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/key-auth:2.0.0
+    aiStatistics: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/ai-statistics:2.0.3
+    aiProxy: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/ai-proxy:2.0.4
+    aiBackendRouter: ""
+    aiStreamGuard: ""
 
 # swissd's RBAC, the swiss chart's rbac.scope.
 #   cluster     one ClusterRole. Simpler: any namespace works and none has to

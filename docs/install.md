@@ -6,7 +6,8 @@ step. If you already have a Kubernetes cluster, the quick start in
 
 The diagram shows what you end up with. Requests enter through the routing
 layer (openresty, then the cache-aware router), which autoconfig keeps pointed
-at the engine pods. The engines (SGLang or vLLM, each with a hang-watcher)
+at the engine pods. Clients reach it through Higress, an OpenAI-compatible
+entry with an API key per caller ([higress.md](higress.md)). The engines (SGLang or vLLM, each with a hang-watcher)
 serve them. bodylog records every request, and from those records the scaling
 components decide how many engine replicas each model runs.
 
@@ -386,6 +387,7 @@ make helm-apply ENV=<env> SELECTOR=tier=observability # or a group: cni, storage
 |---|---|---|---|---|
 | `openresty` | `llmgate` | ModelSphere | -- it is the routing layer | `kubectl -n llm-route get deploy openresty` |
 | `autoconfig` | `llmgate` | ModelSphere | -- it feeds the routing layer | `kubectl -n llm-route get deploy autoconfig`, and `kubectl get modelroutes -A` once a model is in |
+| `higress`, `higress-llm` | `llmgate` | upstream, ModelSphere | an offline install (`registryMode` mirror or rewrite): the gateway fetches its wasm plugins from the internet. See [higress.md](higress.md) | `kubectl -n higress-system get deploy higress-gateway higress-controller`, `kubectl get wasmplugin -n higress-system` (six plugins) |
 | `bodylog`, `bodylog-exporter` | `llmgate` | ModelSphere | you do not want per-request records, or have nowhere to keep them (they need a node and a local path) | `kubectl -n llm-route get pods -l app.kubernetes.io/name=bodylog` |
 | `llmscaleoperator`, `llm-slo` | `operator` | ModelSphere | you scale by hand | `kubectl -n llmscaleoperator-system get deploy`, `kubectl -n llm-scaler get pods` |
 | `llm-canary-operator` | `operator` | ModelSphere | you do not run canaries | `kubectl -n llm-canary-operator-system get deploy` |

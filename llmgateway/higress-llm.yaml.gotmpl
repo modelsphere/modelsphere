@@ -1,0 +1,24 @@
+{{- /* environments/*.yaml `higress:` -> the higress-llm chart (modelsphere/helm-charts):
+       the gateway-wide plugin config. Routes come from ModelFleet objects via autoconfig.
+       Consumers come from APIConsumer objects, also via autoconfig. */}}
+{{- $h := .Values.higress }}
+{{- /* Our two plugins come from `registry`, the same prefix as every other image of
+       ours, unless higress.plugins names a URL. A bare Docker Hub namespace
+       (`4pdosc`) has no host, and the gateway's OCI fetcher needs one. */}}
+{{- $reg := .Values.registry }}
+{{- $first := first (splitList "/" $reg) }}
+{{- if not (or (contains "." $first) (contains ":" $first) (eq $first "localhost")) }}{{ $reg = printf "docker.io/%s" $reg }}{{ end }}
+{{- $plugins := deepCopy $h.plugins }}
+{{- range $key, $name := dict "aiBackendRouter" "ai-backend-router" "aiStreamGuard" "ai-stream-guard" }}
+{{-   if not (index $plugins $key) }}
+{{-     $ver := toString (index $.Values.versions (printf "higress%s" (title $key))) }}
+{{-     if or (not $ver) (eq $ver "<nil>") }}
+{{-       fail (printf "higress.plugins.%s is empty and versions.higress%s is not set: one of them names the plugin image" $key (title $key)) }}
+{{-     end }}
+{{-     $_ := set $plugins $key (printf "oci://%s/higress-plugin-%s:%s" $reg $name $ver) }}
+{{-   end }}
+{{- end }}
+globalAuth: {{ $h.globalAuth }}
+backendRouter: {{ toJson $h.backendRouter }}
+streamGuard: {{ toJson $h.streamGuard }}
+plugins: {{ toJson $plugins }}
