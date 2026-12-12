@@ -1,10 +1,10 @@
 {
-  "uid": "phanmovie-m1-video",
-  "title": "Phanmovie M1 视频生成",
+  "uid": "h3-video",
+  "title": "视频生成",
   "tags": [
-    "phanmovie",
     "video",
-    "m1"
+    "h3",
+    "phanmovie"
   ],
   "timezone": "browser",
   "schemaVersion": 42,
@@ -24,7 +24,7 @@
           "uid": "prometheus"
         },
         "query": {
-          "query": "label_values(kube_deployment_status_replicas{deployment=~\".*phanmovie-m1-(msr|ti2vid)-two-stages\"}, namespace)",
+          "query": "label_values(kube_deployment_status_replicas{deployment=~\".*minimax-h3-server-.*|.*phanmovie-m1-(msr|ti2vid)-two-stages\"}, namespace)",
           "refId": "ns"
         },
         "refresh": 2,
@@ -61,9 +61,9 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;正在执行=execute,积压=ready(仅等待 Executor 的任务,不含执行中;与 H3 的 queued+running 口径不同),均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。错误24h=按 finished_at 统计的各池滚动最近 24h 失败数(含预处理失败),固定窗口,不随 Grafana 时间范围变化;首次升级仅从仍保留的任务补入最近一天终态记录。router 没有池级业务指标,业务列空白属正常;采集缺失时也不伪装成 0。重启24h 包含 server 和 executor 容器。",
+      "description": "每个 Deployment 一行(router + 各池)。状态:UP(就绪≥期望)/降级/DOWN。正在执行:H3 是该池各副本手上的任务数之和(单副本最多 1),Phanmovie 是 execute。积压两边同一口径,只算排队:H3 为 queued,Phanmovie 为 ready(等待 Executor)。正在执行已经单独一列,不再把 running 加进积压。错误24h:H3 是 24h 内进入 failed 的任务数(按 capability 拆,不用集群级的 h3_queue_completed_24h);Phanmovie 是按 finished_at 的滚动 24h 失败 Gauge。H3 没有业务指标的工作负载这几列是 0;Phanmovie 的 router 没有池指标,业务列空白。采集整个缺失时 Phanmovie 不把空白填成 0。",
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 24,
         "x": 0,
         "y": 1
@@ -71,7 +71,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"})",
+          "expr": "(sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*minimax-h3-.*\"}))\n  or\n(sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))",
           "legendFormat": "就绪",
           "datasource": {
             "type": "prometheus",
@@ -82,7 +82,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"})",
+          "expr": "(sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*minimax-h3-.*\"}))\n  or\n(sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))",
           "legendFormat": "期望",
           "datasource": {
             "type": "prometheus",
@@ -93,7 +93,7 @@
         },
         {
           "refId": "C",
-          "expr": "(sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}) > bool 0) + (sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}) >= bool sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))",
+          "expr": "(((sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*minimax-h3-.*\"})) > bool 0) + ((sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*minimax-h3-.*\"})) >= bool (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*minimax-h3-.*\"}))))\n  or\n(((sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"})) > bool 0) + ((sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"})) >= bool (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))))",
           "legendFormat": "状态",
           "datasource": {
             "type": "prometheus",
@@ -104,7 +104,7 @@
         },
         {
           "refId": "D",
-          "expr": "(sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_executing_jobs{namespace=~\"$namespace\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))",
+          "expr": "((sum by (namespace,deployment) (label_replace(h3_queue_running_on_instance{namespace=~\"$namespace\"}, \"deployment\", \"$1\", \"h3_instance\", \"(.*)-[^-]+-[^-]+\"))) or (0 * (sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*minimax-h3-.*\"}))))\n  or\n((sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_executing_jobs{namespace=~\"$namespace\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"})))",
           "legendFormat": "正在执行",
           "datasource": {
             "type": "prometheus",
@@ -115,7 +115,7 @@
         },
         {
           "refId": "E",
-          "expr": "(sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_ready_jobs{namespace=~\"$namespace\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))",
+          "expr": "((sum by (namespace,deployment) (label_replace(max by (namespace,job,status) (h3_queue_tasks{namespace=~\"$namespace\",status=\"queued\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) or (0 * (sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*minimax-h3-.*\"}))))\n  or\n((sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_ready_jobs{namespace=~\"$namespace\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"})))",
           "legendFormat": "积压",
           "datasource": {
             "type": "prometheus",
@@ -126,7 +126,7 @@
         },
         {
           "refId": "F",
-          "expr": "(sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_completed_24h{namespace=~\"$namespace\",status=\"failed\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))",
+          "expr": "((round(sum by (namespace,deployment) (label_replace(delta(max by (namespace,job,status) (h3_queue_tasks{namespace=~\"$namespace\",status=\"failed\"})[24h:5m]), \"deployment\", \"$1\", \"job\", \"(.*)\")))) or (0 * (sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*minimax-h3-.*\"}))))\n  or\n((sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_completed_24h{namespace=~\"$namespace\",status=\"failed\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"})))",
           "legendFormat": "错误24h",
           "datasource": {
             "type": "prometheus",
@@ -137,7 +137,7 @@
         },
         {
           "refId": "G",
-          "expr": "round(sum by (namespace,deployment) (increase(label_replace(kube_pod_container_status_restarts_total{namespace=~\"$namespace\",pod=~\".*phanmovie-m1-.*-[a-z0-9]{8,10}-[a-z0-9]{5}\"}, \"deployment\", \"$1\", \"pod\", \"^(.*)-[a-z0-9]{8,10}-[a-z0-9]{5}$\")[24h:1h]))) or (0 * sum by (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"})))",
+          "expr": "((round(sum by (namespace,deployment) (increase(label_replace(kube_pod_container_status_restarts_total{namespace=~\"$namespace\",pod=~\".*minimax-h3-.*-[a-f0-9]{8,10}-[a-z0-9]{5}\"}, \"deployment\", \"$1\", \"pod\", \"^(.*)-[a-f0-9]{8,10}-[a-z0-9]{5}$\")[24h:1h])))) or (0 * (sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*minimax-h3-.*\"}))))\n  or\n((round(sum by (namespace,deployment) (increase(label_replace(kube_pod_container_status_restarts_total{namespace=~\"$namespace\",pod=~\".*phanmovie-m1-.*-[a-z0-9]{8,10}-[a-z0-9]{5}\"}, \"deployment\", \"$1\", \"pod\", \"^(.*)-[a-z0-9]{8,10}-[a-z0-9]{5}$\")[24h:1h])))) or (0 * (sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))))",
           "legendFormat": "重启24h",
           "datasource": {
             "type": "prometheus",
@@ -464,7 +464,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 9
+        "y": 11
       }
     },
     {
@@ -475,18 +475,18 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。按 workflow_name 分池,只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。",
+      "description": "区间首尾的 Counter 差值。H3 按 capability 计(图例里写成 pool),Phanmovie 按 pool 计,同池多个副本用 max 合并。区间起点还没有这条 series 时差值为空(例如该池从未出现过这个状态)。累计从各自的库内计数开始,采集间隔默认 30s,两端会差一个采样。Phanmovie 按 workflow_name 分池,只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。H3 没有对应的提交计数器,这一格只有 Phanmovie。",
       "gridPos": {
         "h": 4,
         "w": 8,
         "x": 0,
-        "y": 10
+        "y": 12
       },
       "targets": [
         {
           "refId": "A",
           "expr": "(max by (namespace,pool) (phanmovie_pool_jobs_submitted_total{namespace=~\"$namespace\"}))\n  - (max by (namespace,pool) (phanmovie_pool_jobs_submitted_total{namespace=~\"$namespace\"} offset $__range))",
-          "legendFormat": "{{pool}}",
+          "legendFormat": "{{namespace}} {{pool}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -529,18 +529,18 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。按池统计已完成、指标标记 status=succeeded 的任务;较早提交的任务在当前区间完成也计入。",
+      "description": "区间首尾的 Counter 差值。H3 按 capability 计(图例里写成 pool),Phanmovie 按 pool 计,同池多个副本用 max 合并。区间起点还没有这条 series 时差值为空(例如该池从未出现过这个状态)。累计从各自的库内计数开始,采集间隔默认 30s,两端会差一个采样。H3 为 h3_queue_tasks{status=succeeded} 的区间增量(按 capability);Phanmovie 为 phanmovie_pool_jobs_finished_total{status=succeeded}。较早提交、在当前区间完成的任务也计入。",
       "gridPos": {
         "h": 4,
         "w": 8,
         "x": 8,
-        "y": 10
+        "y": 12
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "(max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"succeeded\"}))\n  - (max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"succeeded\"} offset $__range))",
-          "legendFormat": "{{pool}} / {{status}}",
+          "expr": "(sum by (namespace,pool,status) (label_replace(((max by (namespace,capability,status) (h3_queue_tasks{namespace=~\"$namespace\",status=\"succeeded\"}))\n  - (max by (namespace,capability,status) (h3_queue_tasks{namespace=~\"$namespace\",status=\"succeeded\"} offset $__range))), \"pool\", \"$1\", \"capability\", \"(.*)\")))\n  or\n((max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"succeeded\"}))\n  - (max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"succeeded\"} offset $__range)))",
+          "legendFormat": "{{namespace}} {{pool}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -583,18 +583,18 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。按池统计进入 failed 终态的任务,包含预处理失败;分池累计值跨 recipe 合并。",
+      "description": "区间首尾的 Counter 差值。H3 按 capability 计(图例里写成 pool),Phanmovie 按 pool 计,同池多个副本用 max 合并。区间起点还没有这条 series 时差值为空(例如该池从未出现过这个状态)。累计从各自的库内计数开始,采集间隔默认 30s,两端会差一个采样。H3 为 h3_queue_tasks{status=failed} 的区间增量(按 capability);Phanmovie 为 phanmovie_pool_jobs_finished_total{status=failed},含预处理失败。",
       "gridPos": {
         "h": 4,
         "w": 8,
         "x": 16,
-        "y": 10
+        "y": 12
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "(max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"failed\"}))\n  - (max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"failed\"} offset $__range))",
-          "legendFormat": "{{pool}} / {{status}}",
+          "expr": "(sum by (namespace,pool,status) (label_replace(((max by (namespace,capability,status) (h3_queue_tasks{namespace=~\"$namespace\",status=\"failed\"}))\n  - (max by (namespace,capability,status) (h3_queue_tasks{namespace=~\"$namespace\",status=\"failed\"} offset $__range))), \"pool\", \"$1\", \"capability\", \"(.*)\")))\n  or\n((max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"failed\"}))\n  - (max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"failed\"} offset $__range)))",
+          "legendFormat": "{{namespace}} {{pool}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -638,29 +638,29 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 14
+        "y": 16
       }
     },
     {
       "type": "timeseries",
       "id": 9,
-      "title": "积压任务(按能力池 × 状态)",
+      "title": "积压任务(按池 × 状态)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "与 H3 的 queued/running 对齐:ready 表示等待 Executor,execute 表示正在执行,堆叠顶端是该 recipe 的总积压(ready+execute)。同 pool + Service 的 API 副本先取 max 去重。这里只统计当前 recipe;改变权重或 RECIPE_REVISION 后,新旧 recipe 的队列互不可见。",
+      "description": "堆叠。state=queued 是排队(H3 queued / Phanmovie ready),state=running 是正在执行(H3 running / Phanmovie execute)。H3 的 capability 已改名为 pool,和 Phanmovie 的 pool 对齐后再 or。H3 空闲时补 0(h3_queue_tasks 只上报实际存在的组合,不补就是 No data);补零用每个 capability 都有的 h3_queue_backend_up。Phanmovie 没有对应的恒定 series,空闲时仍可能无数据。这张图抬头 = 产能跟不上或有任务卡住。",
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 15
+        "y": 17
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (namespace,service,pool) (phanmovie_pool_ready_jobs{namespace=~\"$namespace\"})",
-          "legendFormat": "{{namespace}} {{pool}} ready",
+          "expr": "(max by (namespace,pool,state) (label_replace(label_replace(((max by (namespace,capability,status) (h3_queue_tasks{namespace=~\"$namespace\",status=\"queued\"})) or (label_replace(0 * max by (namespace,capability) (h3_queue_backend_up{namespace=~\"$namespace\"}), \"status\", \"queued\", \"\", \"\"))), \"pool\", \"$1\", \"capability\", \"(.*)\"), \"state\", \"queued\", \"\", \"\")))\n  or\n(max by (namespace,pool,state) (label_replace((max by (namespace,service,pool) (phanmovie_pool_ready_jobs{namespace=~\"$namespace\"})), \"state\", \"queued\", \"\", \"\")))",
+          "legendFormat": "{{namespace}} {{pool}} {{state}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -668,8 +668,8 @@
         },
         {
           "refId": "B",
-          "expr": "max by (namespace,service,pool) (phanmovie_pool_executing_jobs{namespace=~\"$namespace\"})",
-          "legendFormat": "{{namespace}} {{pool}} execute",
+          "expr": "(max by (namespace,pool,state) (label_replace(label_replace(((max by (namespace,capability,status) (h3_queue_tasks{namespace=~\"$namespace\",status=\"running\"})) or (label_replace(0 * max by (namespace,capability) (h3_queue_backend_up{namespace=~\"$namespace\"}), \"status\", \"running\", \"\", \"\"))), \"pool\", \"$1\", \"capability\", \"(.*)\"), \"state\", \"running\", \"\", \"\")))\n  or\n(max by (namespace,pool,state) (label_replace((max by (namespace,service,pool) (phanmovie_pool_executing_jobs{namespace=~\"$namespace\"})), \"state\", \"running\", \"\", \"\")))",
+          "legendFormat": "{{namespace}} {{pool}} {{state}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -712,18 +712,18 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "实线(左轴)=各池每 10 分钟任务量:succeeded/failed 是进入终态的任务数(包含预处理失败),submitted 是成功受理写入数据库的任务数;蓝/紫色专门表示 submitted,内部重试不重复计数。窗口为 $__rate_interval,最小步长 10 分钟,因此每点约表示 10 分钟任务量。虚线(右轴)=各 Counter 对应的分池累计值,从数据库分池指标升级时开始,升级前历史不回填,Pod 重启和任务 Retention 清理不会扣减。取消/purge 不属于 finished,不计入成功/失败线。",
+      "description": "实线(左轴)= 每 10 分钟进入终态的任务数,外加 Phanmovie 的 submitted(成功受理写入数据库的任务,蓝/紫色)。H3 来自 h3_queue_tasks{status=succeeded|failed|cancelled},各 capability 加总成每个 namespace 一条;Phanmovie 来自 phanmovie_pool_jobs_finished_total,按 pool 分开。两边都是累计计数器,直接 or。虚线(右轴)= 对应的历史累计。H3 的累计含建库以来的终态;Phanmovie 从分池指标写入数据库起算,升级前不回填,Pod 重启和 Retention 不会扣减。取消只在 H3 上有。submitted 只有 Phanmovie。\n\n窗口 $__rate_interval,最小步长 10 分钟。颜色按图例后缀匹配(.* succeeded$),不能按 succeeded 这个全名匹配:图例带 namespace(以及 Phanmovie 的 pool)。",
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 15
+        "y": 17
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (namespace,pool,status) (rate(max by (namespace,job,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600",
-          "legendFormat": "{{namespace}} {{pool}} {{status}}",
+          "expr": "(max by (namespace, series) (label_replace((sum by (namespace,status) (rate(max by (namespace,capability,status) (h3_queue_tasks{namespace=~\"$namespace\",status=~\"succeeded|failed|cancelled\"})[$__rate_interval:])) * 600), \"series\", \"$1\", \"status\", \"(.*)\")))\n  or\n(max by (namespace, series) (label_join((sum by (namespace,pool,status) (rate(max by (namespace,job,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600), \"series\", \" \", \"pool\", \"status\")))\n  or\n(max by (namespace, series) (label_replace((sum by (namespace,pool) (rate(max by (namespace,job,pool) (phanmovie_pool_jobs_submitted_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600), \"series\", \"$1 submitted\", \"pool\", \"(.*)\")))",
+          "legendFormat": "{{namespace}} {{series}}",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -731,26 +731,8 @@
         },
         {
           "refId": "B",
-          "expr": "sum by (namespace,pool,status) (max by (namespace,job,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\"}))",
-          "legendFormat": "{{namespace}} {{pool}} {{status}} 累计",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "C",
-          "expr": "sum by (namespace,pool) (rate(max by (namespace,job,pool) (phanmovie_pool_jobs_submitted_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600",
-          "legendFormat": "{{namespace}} {{pool}} submitted",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          }
-        },
-        {
-          "refId": "D",
-          "expr": "sum by (namespace,pool) (max by (namespace,job,pool) (phanmovie_pool_jobs_submitted_total{namespace=~\"$namespace\"}))",
-          "legendFormat": "{{namespace}} {{pool}} submitted 累计",
+          "expr": "(max by (namespace, series) (label_replace((sum by (namespace,status) (max by (namespace,capability,status) (h3_queue_tasks{namespace=~\"$namespace\",status=~\"succeeded|failed|cancelled\"}))), \"series\", \"$1\", \"status\", \"(.*)\")))\n  or\n(max by (namespace, series) (label_join((sum by (namespace,pool,status) (max by (namespace,job,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\"}))), \"series\", \" \", \"pool\", \"status\")))\n  or\n(max by (namespace, series) (label_replace((sum by (namespace,pool) (max by (namespace,job,pool) (phanmovie_pool_jobs_submitted_total{namespace=~\"$namespace\"}))), \"series\", \"$1 submitted\", \"pool\", \"(.*)\")))",
+          "legendFormat": "{{namespace}} {{series}} 累计",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -858,6 +840,36 @@
           {
             "matcher": {
               "id": "byRegexp",
+              "options": ".* cancelled$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* cancelled 累计$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "semi-dark-purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
               "options": ".* submitted$"
             },
             "properties": [
@@ -907,23 +919,32 @@
     {
       "type": "timeseries",
       "id": 11,
-      "title": "最老任务年龄(全局 ready)",
+      "title": "最老任务年龄",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "对应 H3 的最老排队年龄,但这里是共享 DB 所有 recipe 的全局 ready 任务年龄,不是单池指标。没有 ready 任务时应用上报 0;0 也可能表示任务刚进入 ready。当前没有最老 execute 年龄指标。",
+      "description": "排队那条是两边的 or:H3 的最老 queued,Phanmovie 的最老 ready(全局,不是单池)。运行中那条只有 H3(h3_queue_oldest_running_age_seconds);Phanmovie 没有 execute 年龄指标。H3 在没有排队/运行中任务时不上报,空闲是 No data,这里故意不补 0:0 表示「有任务、刚进来」。Phanmovie 没有 ready 任务时应用上报 0,0 也可能是任务刚进入 ready。",
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 15
+        "y": 17
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (namespace) (phanmovie_oldest_ready_seconds{namespace=~\"$namespace\"})",
-          "legendFormat": "{{namespace}} 最老 ready",
+          "expr": "(max by (namespace) (h3_queue_oldest_queued_age_seconds{namespace=~\"$namespace\"}))\n  or\n(max by (namespace) (phanmovie_oldest_ready_seconds{namespace=~\"$namespace\"}))",
+          "legendFormat": "{{namespace}} 最老排队",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (namespace) (h3_queue_oldest_running_age_seconds{namespace=~\"$namespace\"})",
+          "legendFormat": "{{namespace}} 最老运行中",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -964,23 +985,73 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 25
       }
     },
     {
       "type": "timeseries",
       "id": 13,
-      "title": "Executor 管辖 GPU 状态(非利用率)",
+      "title": "H3 各副本正在执行的任务",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "现有指标没有每 Executor Pod 的任务数,因此这里不伪造 H3 的各副本任务面板。按 Service 区分池,同池 API 副本先取 max 去重。busy/idle 表示 Executor 是否正忙,dead 表示心跳超过 30s 或未就绪;一个 Executor 忙时其两张卡都计为 busy。这里不是 DCGM 硬件利用率。",
+      "description": "H3 每个副本手上正在跑的任务数(单副本最多 1)。Phanmovie 没有对应指标,选中 Phanmovie 的 namespace 时这张图是空的。",
       "gridPos": {
         "h": 8,
-        "w": 8,
+        "w": 12,
         "x": 0,
-        "y": 24
+        "y": 26
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (h3_instance) (h3_queue_running_on_instance{namespace=~\"$namespace\"})",
+          "legendFormat": "{{h3_instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 14,
+      "title": "Phanmovie Executor 管辖 GPU 状态(非利用率)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Phanmovie 没有每 Executor Pod 的任务数,所以这里不是 H3 那种各副本任务图。按 Service 区分池,同池 API 副本先取 max。busy/idle 表示 Executor 是否正忙,dead 表示心跳超过 30s 或未就绪;一个 Executor 忙时其两张卡都计为 busy。不是 DCGM 利用率。H3 没有这组指标,选中 H3 的 namespace 时这张图是空的。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 26
       },
       "targets": [
         {
@@ -1069,23 +1140,23 @@
     },
     {
       "type": "timeseries",
-      "id": 14,
+      "id": 15,
       "title": "副本数(期望 / 就绪)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "来自 kube-state-metrics。就绪 < 期望 = 正在滚动或有副本未就绪;Pod 包含 server 和 executor 两个容器,任一容器未就绪都不会计入。滚动更新 maxSurge 时就绪数可能短暂高于期望。",
+      "description": "kube-state-metrics。Deployment 名同时匹配 minimax-h3 和 phanmovie-m1。就绪 < 期望 = 正在滚动或有副本未就绪。H3 的 sglang 容器、Phanmovie 的 server/executor 任一未就绪都不会计入。滚动更新 maxSurge 时就绪数可能短暂高于期望。",
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 8,
-        "y": 24
+        "w": 12,
+        "x": 0,
+        "y": 34
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}",
+          "expr": "kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*minimax-h3-.*|.*phanmovie-m1-.*\"}",
           "legendFormat": "{{deployment}} 期望",
           "datasource": {
             "type": "prometheus",
@@ -1094,7 +1165,7 @@
         },
         {
           "refId": "B",
-          "expr": "kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}",
+          "expr": "kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*minimax-h3-.*|.*phanmovie-m1-.*\"}",
           "legendFormat": "{{deployment}} 就绪",
           "datasource": {
             "type": "prometheus",
@@ -1129,24 +1200,24 @@
     },
     {
       "type": "timeseries",
-      "id": 15,
-      "title": "异常(任务 / Executor)",
+      "id": 16,
+      "title": "异常(任务 / 后端)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "等待接管=共享 DB 中 phase=execute 且 lease 已过期的当前任务数,持续大于 0 才需要排查。失联/未就绪 GPU=各 Service 的 dead GPU 先去重再跨池求和;dead 表示心跳超过 30s 或 Executor 未就绪。保留任务中的历史接管次数不在此图,避免把历史累计值误读成当前异常。",
+      "description": "等待接管是一条线:H3 的 waiting_takeover(租约过期/为空)与 Phanmovie 的 expired_execution_leases(phase=execute 且 lease 已过期)是同一件事,or 在一起,持续大于 0 才要查。与 SGLang 失联只有 H3:running 但连不上后端、仍在租约内重试。失联/未就绪 GPU 只有 Phanmovie:各 Service 的 dead GPU 先去重再跨池求和,心跳超过 30s 或 Executor 未就绪。保留任务里的历史接管次数不在这张图里。",
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 16,
-        "y": 24
+        "w": 12,
+        "x": 12,
+        "y": 34
       },
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (namespace) (phanmovie_expired_execution_leases{namespace=~\"$namespace\"})",
-          "legendFormat": "{{namespace}} 等待接管(过期租约)",
+          "expr": "(max by (namespace) (h3_queue_waiting_takeover{namespace=~\"$namespace\"}))\n  or\n(max by (namespace) (phanmovie_expired_execution_leases{namespace=~\"$namespace\"}))",
+          "legendFormat": "{{namespace}} 等待接管",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
@@ -1154,6 +1225,15 @@
         },
         {
           "refId": "B",
+          "expr": "max by (namespace) (h3_queue_backend_unavailable{namespace=~\"$namespace\"})",
+          "legendFormat": "{{namespace}} 与 SGLang 失联",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
           "expr": "sum by (namespace,state) (max by (namespace,service,state) (phanmovie_gpus{namespace=~\"$namespace\",state=\"dead\"}))",
           "legendFormat": "{{namespace}} 失联/未就绪 GPU",
           "datasource": {
@@ -1189,30 +1269,30 @@
     },
     {
       "type": "row",
-      "id": 18,
-      "title": "补充:共享 DB 全局指标(非 H3 同口径)",
+      "id": 19,
+      "title": "补充:Phanmovie 共享 DB 全局指标",
       "collapsed": true,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 32
+        "y": 42
       },
       "panels": [
         {
           "type": "timeseries",
-          "id": 16,
+          "id": 17,
           "title": "全局活跃任务(按阶段)",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "description": "共享 PostgreSQL 中 prepare/ready/execute 的当前任务数,覆盖所有池和 recipe;同一批全局值由各 API 副本重复上报,因此按 phase 取 max,禁止按 Pod/Job 求和。某阶段没有任务时应用不输出该 series,这里借恒存在的 retained_failures 补 0;采集全部中断时仍是 No data。done 和 purge 不属于活跃任务,不画在这里。",
+          "description": "共享 PostgreSQL 中 prepare/ready/execute 的当前任务数,覆盖所有池和 recipe;同一批全局值由各 API 副本重复上报,因此按 phase 取 max,禁止按 Pod/Job 求和。某阶段没有任务时应用不输出该 series,这里借恒存在的 retained_failures 补 0;采集全部中断时仍是 No data。done 和 purge 不属于活跃任务,不画在这里。只有 Phanmovie 有这组指标,H3 namespace 下是空的。",
           "gridPos": {
             "h": 8,
             "w": 12,
             "x": 0,
-            "y": 33
+            "y": 43
           },
           "targets": [
             {
@@ -1273,18 +1353,18 @@
         },
         {
           "type": "timeseries",
-          "id": 17,
+          "id": 18,
           "title": "保留任务中的失败 / 接管 / 额外重投",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "description": "都是对当前保留任务的汇总:失败数、租约接管次数、首次提交之外的额外提交次数。任务清理后这些值会下降,因此不使用 rate/increase,也不命名为 24h 新增;下降可能只是 Retention 生效。",
+          "description": "都是对当前保留任务的汇总:失败数、租约接管次数、首次提交之外的额外提交次数。任务清理后这些值会下降,因此不使用 rate/increase,也不命名为 24h 新增;下降可能只是 Retention 生效。失败告警不读这组 Gauge,见 video-serving 规则。",
           "gridPos": {
             "h": 8,
             "w": 12,
             "x": 12,
-            "y": 33
+            "y": 43
           },
           "targets": [
             {

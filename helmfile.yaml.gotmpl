@@ -450,6 +450,22 @@ releases:
         args: ["apply", "--server-side", "--field-manager=inference-stack-k8s",
                "-k", "observability/prom-stack/dashboards/"]
 {{- end }}
+{{- if .Values.enabled.videoObservability }}
+      # H3 / Phanmovie video rules and the merged dashboard. Not part of the
+      # llmAlerts / llmDashboards hooks: `kubectl apply -f alerts/` is not
+      # recursive, and dashboards/kustomization.yaml does not include video/.
+      # Default is off (enabled.videoObservability). Field manager matches the
+      # dashboard hook above and the Makefile.
+      - events: ["postsync"]
+        showlogs: true
+        command: "kubectl"
+        args: ["apply", "-f", "observability/prom-stack/alerts/video/"]
+      - events: ["postsync"]
+        showlogs: true
+        command: "kubectl"
+        args: ["apply", "--server-side", "--field-manager=inference-stack-k8s",
+               "-k", "observability/prom-stack/dashboards/video/"]
+{{- end }}
 
   - name: condition2taint
     namespace: {{ .Values.namespaces.condition2taint }}

@@ -1,0 +1,132 @@
+# 视频生成(H3 / minimax-h3 与 Phanmovie M1)的业务告警,与 llm-serving.yaml(LLM 文本
+# 服务)平级。指标口径见 dashboards/build_dash.py 的视频 dashboard(与
+# dashboards/video/h3-dashboard.json 同源)。
+#
+# 这是合并后的一套规则。对象名仍是 lvm-serving-rules,打开 videoObservability 的
+# 集群会原地更新,而不是旁边再挂一份。组名和告警名是 video-serving.rules / Video*。
+# 这三条里 H3 的部分此前没有进过 main,只在线上存在过,不要读成从已提交规则搬过来。
+#
+# 阈值沿用 h3 服务侧 2026-09-29 的口径(10 分钟新增失败 > 2、最老任务 > 1 小时),
+# GPU 显存占用率 > 90% 持续 10 分钟。Phanmovie 的失败不再用 phanmovie_retained_failures
+# (Retention 窗口 Gauge,而且 /metrics 里没有 HELP/TYPE)。改用
+# phanmovie_pool_jobs_finished_total{status="failed"},和 H3 一样是每个池的真实新增失败。
+#
+# Phanmovie 旧规则把 namespace="phanmovie-m1" 写死,dashboard 则按 Deployment 名
+# 发现 namespace。这里不再写死 namespace:指标在哪个 namespace 出现就在哪里算。
+# service 是 label_replace 打上的常量(h3 / phanmovie-m1),不是 Kubernetes namespace。
+# 摘要里的 {{ $labels.service }} 用来区分两套视频服务;换 namespace 部署不用改规则,
+# 但这条文案不会跟着 namespace 变。
+#
+# Pod 重启不在本文件。LLMPodRestarted / LLMPodCrashLooping 在 alerts/llm-serving.yaml,
+# namespace 正则含 minimax-h3|phanmovie-m1,属于默认告警,不由 videoObservability 开关。
+#
+# ⚠️ `>` 的优先级高于 `or`。失败规则必须把 or 的两边用括号包住再和 `> 2` 比较,
+#    写成 `A or B > 2` 会变成 `A or (B > 2)`,H3 分支会无条件触发。
+#
+# ⚠️ metadata.labels 必须带 release: kube-prometheus-stack ——
+#    本集群 Prometheus 的 ruleSelector 就是 matchLabels{release: kube-prometheus-stack},
+#    缺了这个 label 的 PrometheusRule 会被【静默忽略】:kubectl get 看得到,但 Prometheus 不加载。
+#    验证方式:apply 后去 Prometheus 的 /rules 页面确认规则出现,别只看 kubectl。
+#
+# severity 决定通知渠道(见 overrides.yaml 的 alertmanager.route):
+#   critical → receiver phone   warning/info → receiver all
+# channel 决定进哪个 IM 群:alert-webhook 按这个 label 分流。视频服务的值守在 infra 侧,
+# 本文件统一 channel: infra。
+#   ⚠️ 新增规则记得带上 channel:漏了不报错,只会落到 webhook 的兜底路由进大群。
+#
+# ── 队列指标的两个口径(来自 build_dash.py,写规则前必须知道)──
+#   ① 集群维度:h3_queue_tasks / oldest_*_age、phanmovie 的 finished 计数和 oldest_ready
+#      每个副本都从共享 PostgreSQL 读同一份值、各报一次 → 聚合必须 max() 去重,裸 sum()
+#      会按副本数成倍放大。本文件的聚合全部是 max by(...),没有裸 sum。
+#   ② 失败数是累计计数器的窗口差值,不是 rate()/increase()。h3_queue_tasks 名字不带 _total,
+#      但 24h 实测单调;"近 10 分钟新增数" = 当前值 − 10 分钟前的值。
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: lvm-serving-rules
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: video-serving.rules
+      interval: 30s
+      rules:
+        # 10 分钟内每个池的新增失败 > 2。
+        # H3 按 capability(fl2va / ref2va)。Phanmovie 按 pool,再把 pool 抄到 capability,
+        # 这样摘要可以共用一个标签。label_replace 是复制不是改名,Phanmovie 的 series 上
+        # pool 标签还在。
+        #
+        # 窗口用 offset 差值而非 rate()/increase():要的是窗口内的个数,差值本身就是,不除窗口长度。
+        #
+        # 已知盲区(increase()+subquery 同样躲不掉):
+        #   ① 某池的 failed series 刚出现(此前从未失败过、series 不满 10m)时 offset 10m
+        #      取不到值 → 首批失败漏报。一次性问题,series 老化后自愈。
+        #   ② exporter 或进程重启把计数器打回 0 → 差值为负、不误报,但重启前后 10m 内的失败会漏。
+        # for=2m:差值一旦过 2,会保持到失败滑出 10m 窗口,2m 只挡单次抓取毛刺。
+        - alert: VideoQueueFailuresHigh
+          expr: |
+            (
+              label_replace(
+                  max by (capability) (h3_queue_tasks{status="failed"})
+                - max by (capability) (h3_queue_tasks{status="failed"} offset 10m),
+                "service", "h3", "", "")
+            or
+              label_replace(label_replace(
+                  max by (pool) (phanmovie_pool_jobs_finished_total{status="failed"})
+                - max by (pool) (phanmovie_pool_jobs_finished_total{status="failed"} offset 10m),
+                "capability", "$1", "pool", "(.*)"), "service", "phanmovie-m1", "", "")
+            ) > 2
+          for: 2m
+          labels:
+            severity: warning
+            channel: infra
+          annotations:
+            summary: "{{ $labels.service }} {{ $labels.capability }} 10 分钟内新增 {{ $value | printf \"%.0f\" }} 个失败任务"
+            description: "近 10 分钟该池失败任务超过 2 个。H3 读 h3_queue_tasks{status=failed},Phanmovie 读 phanmovie_pool_jobs_finished_total{status=failed},都是累计计数器的当前值与 10 分钟前的差,不是 Retention 存量。若该池此前从未失败过(series 不满 10 分钟),首批失败会被漏报,属一次性盲区。"
+
+        # 最老任务年龄 > 1 小时。
+        # kind=queued 来自两边:H3 的最老 queued,Phanmovie 的最老 ready。
+        # kind=running 只有 H3(Phanmovie 没有 execute 年龄)。
+        # or 放在 max() 里面,比较符作用在聚合结果上,不会出现 `A or B > N` 只约束一边的问题。
+        # 处理动作不同:queued 老 = 队列消化不动,running 老 = 单任务卡死。
+        # for=5m:卡住的任务年龄只增不减,5m 只挡单次抓取毛刺。任务完成或被清理时告警 resolved。
+        - alert: VideoQueueOldestTaskStuck
+          expr: |
+            max by (service, kind) (
+                label_replace(label_replace(h3_queue_oldest_queued_age_seconds, "kind", "queued", "", ""), "service", "h3", "", "")
+              or
+                label_replace(label_replace(h3_queue_oldest_running_age_seconds, "kind", "running", "", ""), "service", "h3", "", "")
+              or
+                label_replace(label_replace(phanmovie_oldest_ready_seconds, "kind", "queued", "", ""), "service", "phanmovie-m1", "", "")
+            ) > 3600
+          for: 5m
+          labels:
+            severity: warning
+            channel: infra
+          annotations:
+            summary: "{{ $labels.service }} 最老 {{ $labels.kind }} 任务已 {{ $value | humanizeDuration }}"
+            description: "最老 {{ $labels.kind }} 任务超过 1 小时。queued 覆盖 H3 的排队任务和 Phanmovie 的 ready 任务;running 只有 H3,Phanmovie 没有最老 execute 年龄。排队老说明队列消化不动,运行中老说明单任务卡死。"
+
+        # 视频服务占用的任意卡显存占用率 > 90%。
+        # 为什么只报这两个 namespace、不做全集群规则:LLM 推理的卡显存常年 >90%(KV cache
+        # 按 mem_fraction_static 预分配),全集群 ">90%" 会常亮。exported_namespace 留在
+        # by (...) 里,摘要才能说出是哪一套。聚合丢掉 exported_pod,避免滚动重启把同一张卡
+        # 拆成新旧两条告警。
+        # 占用率 = FB_USED / (FB_USED + FB_FREE),不硬编码卡的显存总量。
+        # 若 SGLang 的 mem_fraction_static 配得比 0.9 高,本规则会常亮 —— 阈值是 expr 里的 0.90。
+        # 已知边界:标签跟着 pod 分配走,pod 挂掉后残留在旧卡上的显存不在本规则内。
+        - alert: VideoGPUMemUsageHigh
+          expr: |
+            max by (Hostname, gpu, modelName, exported_namespace) (DCGM_FI_DEV_FB_USED{exported_namespace=~"minimax-h3|phanmovie-m1"})
+              / (
+                  max by (Hostname, gpu, modelName, exported_namespace) (DCGM_FI_DEV_FB_USED{exported_namespace=~"minimax-h3|phanmovie-m1"})
+                + max by (Hostname, gpu, modelName, exported_namespace) (DCGM_FI_DEV_FB_FREE{exported_namespace=~"minimax-h3|phanmovie-m1"})
+                ) > 0.90
+          for: 10m
+          labels:
+            severity: warning
+            channel: infra
+          annotations:
+            summary: "{{ $labels.exported_namespace }} {{ $labels.Hostname }} GPU{{ $labels.gpu }} 显存占用 {{ $value | humanizePercentage }}"
+            description: "{{ $labels.exported_namespace }} 占用的这张卡显存占用率超过 90%,已持续 10 分钟。只统计 exported_namespace 为 minimax-h3 或 phanmovie-m1 的卡。若视频后端的显存预留比例本身高于 0.9,此告警会常亮 —— 直接调 expr 里的 0.90。"
