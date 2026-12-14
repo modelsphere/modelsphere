@@ -28,6 +28,19 @@ spec:
   type: rw
   instances: 2
 
+  # Replace pods one at a time WITHOUT surging: stop one, then start its
+  # replacement on the node it freed. With the default surge, the extra pod
+  # needs a database node that has no PgBouncer yet; while a database node is
+  # down there is none, it stays Pending and the rollout never finishes.
+  # Cost: one of the two instances is briefly absent during a rollout; the
+  # clients it held reconnect to the other one (a surging rollout disconnects
+  # them too, when the old pod terminates).
+  deploymentStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+
   pgbouncer:
     # transaction: a server connection is lent per transaction, then returned.
     # This is where the savings come from. Clients must not rely on session
@@ -35,11 +48,13 @@ spec:
     # LISTEN/NOTIFY, temp tables. (SET LOCAL and pg_advisory_xact_lock are fine.)
     poolMode: transaction
     parameters:
-      # Upper bound on server connections, PER PgBouncer instance and per
-      # database. Budget against the cluster's max_connections:
-      #   instances(2) x max_db_connections(25) = 50 for pooled clients,
+      # Upper bound on server connections, PER PgBouncer instance AND PER
+      # DATABASE (not a global cap). Budget against the cluster's max_connections:
+      #   instances(2) x max_db_connections(25) x databases behind the pooler
+      #   = 50 per pooled database,
       #   + direct clients + replication/monitoring + superuser_reserved.
-      # Raise it together with max_connections, not on its own.
+      # With max_connections=100 that leaves room for one pooled database;
+      # before pooling a second one, lower this or raise max_connections.
       default_pool_size: "20"
       max_db_connections: "25"
       # Clients beyond the pool wait in PgBouncer instead of being refused.
@@ -72,6 +87,9 @@ spec:
                   cnpg.io/podRole: instance
         # One PgBouncer per node, so losing a node drops at most half the
         # client connections (they reconnect to the other instance).
+        # Required, not preferred: with "preferred", a surging rolling update
+        # placed both new pods on the same node (measured). The rollout
+        # strategy below is what keeps a required rule from getting stuck.
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             - topologyKey: kubernetes.io/hostname
@@ -81,7 +99,8 @@ spec:
       containers:
         - name: pgbouncer
           # Pinned by digest; same image the operator would pick by default,
-          # pinned so an operator upgrade does not trigger a re-pull.
+          # pinned so an operator upgrade does not trigger a re-pull. It does
+          # not follow operator upgrades: bump it when you upgrade CNPG.
           image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b
           # The operator sets no requests/limits by default. These nodes also
           # run the database; cap PgBouncer so it cannot crowd it out.

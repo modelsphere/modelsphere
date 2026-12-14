@@ -183,8 +183,8 @@ transaction mode, always pointing at the current primary.
 
 Use it when a workload holds a client-side pool per replica (dozens of replicas x several
 idle connections each). PgBouncer folds those onto at most `instances x max_db_connections`
-(2 x 25 = 50) server connections, so `max_connections` does not have to follow the client
-count. Raising `max_connections` restarts PostgreSQL; adding or resizing the Pooler does not.
+(2 x 25 = 50) server connections **per database**, so `max_connections` does not have to
+follow the client count. Raising `max_connections` restarts PostgreSQL; adding or resizing the Pooler does not.
 Workloads that open one connection per operation and keep none idle (H3) gain nothing from it
 and stay on `cnpg-rw`.
 
@@ -210,13 +210,38 @@ transactions: plain `SET` (use `SET LOCAL`), session advisory locks (`pg_advisor
 `PREPARE`/`EXECUTE`. Protocol-level prepared statements (asyncpg, psycopg3, JDBC) work:
 `max_prepared_statements` is set for them.
 
-Placement: the pods are pinned to nodes that run a database instance (one per node). The
+Placement: the pods run only on nodes that host a database instance, one per node. The
 PgBouncer image is then already cached where it lands; a cold pull through a registry mirror
-has taken over 15 minutes.
+has taken over 15 minutes. Rollouts replace one pod at a time without surging
+(`maxSurge: 0`): with a surge, the extra pod would need a database node with no PgBouncer
+yet, and while a database node is down there is none — the rollout would hang. (Making the
+one-per-node rule merely "preferred" was tried instead: a rollout then put both pods on the
+same node.) Two PgBouncer pods therefore need at least two nodes running a `cnpg` instance;
+if the Cluster is scaled to one instance, or two instances end up on the same node, the
+second pod stays Pending until there are two again.
 
-Budget: if `max_db_connections` or `instances` grows, check it still fits under
-`max_connections` together with direct clients, replication, monitoring and
-`superuser_reserved_connections`.
+Budget: `max_db_connections` is a limit per PgBouncer instance **and per database**, not a
+global one. The server connections the pooler may open are
+`instances x max_db_connections x databases behind the pooler` — 50 for one database, 100 for
+two. That plus direct clients, replication, monitoring and `superuser_reserved_connections`
+must fit under `max_connections` (100 by default). Before pooling a second database, lower
+`max_db_connections` or raise `max_connections` (which restarts PostgreSQL). For a cap
+across databases, add `max_user_connections`.
+
+When this was first applied in production the numbers were: `max_connections` 100 (the
+default), and the only direct client (H3) opens a connection per operation and holds none
+while idle, so the pooler's 50 fitted with room for replication, monitoring and the
+superuser reserve. Re-check them before pooling another database.
+
+Authentication is looked up in the `postgres` database (`auth_dbname`), so databases created
+after bootstrap work through the pooler without extra setup (verified).
+
+Requires a CNPG operator whose PgBouncer parameter allowlist includes
+`max_prepared_statements` (the version pinned in the Makefile does).
+
+The PgBouncer image is pinned by digest, so it does **not** follow operator upgrades: when
+you upgrade CNPG, bump it to the version that operator ships, and pre-pull it on the
+database nodes first.
 
 ## Backup bucket
 
