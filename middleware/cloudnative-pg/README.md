@@ -233,9 +233,16 @@ per-role cap counted across both PgBouncer instances, PostgreSQL's
 not queued, so it is not the primary limit.
 
 `max_connections` was raised from the default 100 to 500 together with the instance memory
-(limit 2Gi -> 4Gi, request 1Gi -> 2Gi): measured private memory is 1-3 MB per backend, so
-500 connections is up to ~1.5 GB on top of shared buffers. Applying that change restarts
-PostgreSQL (replicas first, then a switchover of the primary). Clusters whose live Cluster CR
+(limit 2Gi -> 4Gi, request 1Gi -> 2Gi). Measured: 450 open backends added ~600 MB (~1.3 MB
+each; 2-3 MB each for a real application's warm backends), so 500 connections is up to
+~1.5 GB on top of shared buffers, ~2.2 GB worst case with work_mem and autovacuum. Applying
+that change restarts PostgreSQL (replicas first, then a switchover of the primary; measured
+write gap 8.7 s).
+
+**Never lower `max_connections` by just applying a smaller value.** A standby will not run
+with a lower value than its primary ("recovery aborted because of insufficient parameter
+settings"), and the operator restarts the replicas first — on a test cluster the first
+replica crash-looped until the value was raised again. Clusters whose live Cluster CR
 has drifted from `cluster/cluster.yaml` should not get it through `make cluster` blindly —
 diff first (`kubectl diff -n middleware -f ./cluster/`).
 

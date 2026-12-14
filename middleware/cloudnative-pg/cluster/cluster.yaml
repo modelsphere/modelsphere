@@ -73,16 +73,24 @@ spec:
     storageClass: ceph-block
 
   # max_connections 500 (default 100). Idle connections are cheap but not
-  # free: measured private memory is 1-3 MB per backend, so 500 of them is up
-  # to ~1.5 GB of anonymous memory on top of shared_buffers (128 MB default)
-  # and the larger lock table (~20 MB). Page cache counts against the limit
-  # too but is reclaimed first. 2Gi left too little room at 500, hence 4Gi;
-  # requests follow so the scheduler reserves what a busy instance really uses.
-  # CPU is unchanged: idle connections cost no CPU.
+  # free. Measured on a test cluster: 450 open backends added ~600 MB of
+  # anonymous memory (~1.3 MB each); backends of a real application with warm
+  # catalog caches measured 2-3 MB each. So 500 is up to ~1.5 GB on top of
+  # shared_buffers (128 MB default), plus work_mem/autovacuum peaks: ~2.2 GB
+  # worst case. Page cache counts against the limit too but is reclaimed
+  # first. 2Gi left too little room, hence 4Gi; requests follow so the
+  # scheduler reserves what a busy instance really uses. CPU is unchanged:
+  # idle connections cost no CPU.
   #
-  # Changing max_connections restarts PostgreSQL. The operator rolls replicas
-  # first (standbys must have max_connections >= the primary's), then the
-  # primary per primaryUpdateMethod below (switchover: ~9 s write gap).
+  # Raising max_connections restarts PostgreSQL: the operator rolls replicas
+  # first, then the primary per primaryUpdateMethod below (measured: 8.7 s
+  # write gap with switchover).
+  #
+  # Do NOT lower it by just applying a smaller value. A standby refuses to run
+  # with a lower max_connections than its primary ("recovery aborted because
+  # of insufficient parameter settings"), and the operator restarts replicas
+  # first, so the first replica crash-loops (seen on a test cluster). Lower it
+  # on the primary first, or not at all.
   #
   # The Pooler (../pooler/pooler.yaml) budgets against this value: it may open
   # 2 instances x max_user_connections(20) = 40 server connections per pooled
