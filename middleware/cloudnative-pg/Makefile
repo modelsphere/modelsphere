@@ -10,6 +10,8 @@
 # 首次安装顺序: setup → plugin → app-secret → cluster
 
 VERSION        ?= 0.29.0     # operator chart(appVersion 1.30.0)
+# When bumping VERSION: also bump the digest-pinned PgBouncer image in pooler/pooler.yaml
+# (it does not follow the operator) and pre-pull it on the database nodes.
 PLUGIN_VERSION ?= 0.8.0      # barman-cloud plugin chart(appVersion v0.15.0)
 NS             ?= cnpg-system
 DB_NS          ?= middleware
