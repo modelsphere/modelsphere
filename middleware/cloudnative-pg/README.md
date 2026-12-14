@@ -182,8 +182,8 @@ transaction mode, always pointing at the current primary.
 | `cnpg-pooler-rw.middleware.svc` | primary through PgBouncer — for workloads that keep many idle pooled connections |
 
 Use it when a workload holds a client-side pool per replica (dozens of replicas x several
-idle connections each). PgBouncer folds those onto at most `instances x max_db_connections`
-(2 x 25 = 50) server connections **per database**, so `max_connections` does not have to
+idle connections each). PgBouncer folds those onto at most `instances x max_user_connections`
+(2 x 25 = 50) server connections **per user**, so `max_connections` does not have to
 follow the client count. Raising `max_connections` restarts PostgreSQL; adding or resizing the Pooler does not.
 Workloads that open one connection per operation and keep none idle (H3) gain nothing from it
 and stay on `cnpg-rw`.
@@ -220,13 +220,15 @@ same node.) Two PgBouncer pods therefore need at least two nodes running a `cnpg
 if the Cluster is scaled to one instance, or two instances end up on the same node, the
 second pod stays Pending until there are two again.
 
-Budget: `max_db_connections` is a limit per PgBouncer instance **and per database**, not a
-global one. The server connections the pooler may open are
-`instances x max_db_connections x databases behind the pooler` — 50 for one database, 100 for
-two. That plus direct clients, replication, monitoring and `superuser_reserved_connections`
-must fit under `max_connections` (100 by default). Before pooling a second database, lower
-`max_db_connections` or raise `max_connections` (which restarts PostgreSQL). For a cap
-across databases, add `max_user_connections`.
+Budget: the cap is `max_user_connections`, enforced per PgBouncer instance **and per user**
+(summed over every database that user reaches through the pooler) — not a global one, and
+not per database. The server connections the pooler may open are
+`instances x max_user_connections x users behind the pooler` — 50 for one user, 100 for two.
+That plus direct clients, replication, monitoring and `superuser_reserved_connections` must
+fit under `max_connections` (100 by default). Before pooling a second user, lower
+`max_user_connections` or raise `max_connections` (which restarts PostgreSQL).
+`max_db_connections` is deliberately not set: a per-database cap would let one workload's
+footprint grow with the number of databases it uses.
 
 When this was first applied in production the numbers were: `max_connections` 100 (the
 default), and the only direct client (H3) opens a connection per operation and holds none

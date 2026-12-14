@@ -48,15 +48,16 @@ spec:
     # LISTEN/NOTIFY, temp tables. (SET LOCAL and pg_advisory_xact_lock are fine.)
     poolMode: transaction
     parameters:
-      # Upper bound on server connections, PER PgBouncer instance AND PER
-      # DATABASE (not a global cap). Budget against the cluster's max_connections:
-      #   instances(2) x max_db_connections(25) x databases behind the pooler
-      #   = 50 per pooled database,
+      # Upper bound on server connections, PER PgBouncer instance and PER USER
+      # (summed over all databases that user reaches through the pooler).
+      # Per user rather than per database: a workload's footprint stays fixed
+      # however many databases it touches. Budget against max_connections:
+      #   instances(2) x max_user_connections(25) = 50 per pooled user,
       #   + direct clients + replication/monitoring + superuser_reserved.
-      # With max_connections=100 that leaves room for one pooled database;
+      # With max_connections=100 that leaves room for one pooled user;
       # before pooling a second one, lower this or raise max_connections.
       default_pool_size: "20"
-      max_db_connections: "25"
+      max_user_connections: "25"
       # Clients beyond the pool wait in PgBouncer instead of being refused.
       # Keep below the container's open-file limit (1024): every client and
       # every server connection is one fd.
