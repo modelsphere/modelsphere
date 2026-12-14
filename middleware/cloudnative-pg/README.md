@@ -183,7 +183,7 @@ transaction mode, always pointing at the current primary.
 
 Use it when a workload holds a client-side pool per replica (dozens of replicas x several
 idle connections each). PgBouncer folds those onto at most `instances x max_user_connections`
-(2 x 25 = 50) server connections **per user**, so `max_connections` does not have to
+(2 x 20 = 40) server connections **per user**, so `max_connections` does not have to
 follow the client count. Raising `max_connections` restarts PostgreSQL; adding or resizing the Pooler does not.
 Workloads that open one connection per operation and keep none idle (H3) gain nothing from it
 and stay on `cnpg-rw`.
@@ -222,20 +222,25 @@ second pod stays Pending until there are two again.
 
 Budget: the cap is `max_user_connections`, enforced per PgBouncer instance **and per user**
 (summed over every database that user reaches through the pooler) — not a global one, and
-not per database. The server connections the pooler may open are
-`instances x max_user_connections x users behind the pooler` — 50 for one user, 100 for two.
-That plus direct clients, replication, monitoring and `superuser_reserved_connections` must
-fit under `max_connections` (100 by default). Before pooling a second user, lower
-`max_user_connections` or raise `max_connections` (which restarts PostgreSQL).
-`max_db_connections` is deliberately not set: a per-database cap would let one workload's
-footprint grow with the number of databases it uses.
+not per database; PgBouncer has no global server-connection cap. The server connections the
+pooler may open are `instances x max_user_connections x users behind the pooler` — 40 per
+pooled user. That plus direct clients, replication, monitoring and
+`superuser_reserved_connections` must fit under `max_connections` (500, set in
+`cluster/cluster.yaml`). `max_db_connections` is deliberately not set: a per-database cap
+would let one workload's footprint grow with the number of databases it uses. For a hard
+per-role cap counted across both PgBouncer instances, PostgreSQL's
+`ALTER ROLE ... CONNECTION LIMIT n` works as a backstop — but logins over it are refused,
+not queued, so it is not the primary limit.
 
-When this was first applied in production the numbers were: `max_connections` 100 (the
-default), and the only direct client (H3) opens a connection per operation and holds none
-while idle, so the pooler's 50 fitted with room for replication, monitoring and the
-superuser reserve. Re-check them before pooling another database.
+`max_connections` was raised from the default 100 to 500 together with the instance memory
+(limit 2Gi -> 4Gi, request 1Gi -> 2Gi): measured private memory is 1-3 MB per backend, so
+500 connections is up to ~1.5 GB on top of shared buffers. Applying that change restarts
+PostgreSQL (replicas first, then a switchover of the primary). Clusters whose live Cluster CR
+has drifted from `cluster/cluster.yaml` should not get it through `make cluster` blindly —
+diff first (`kubectl diff -n middleware -f ./cluster/`).
 
-Authentication is looked up in the `postgres` database (`auth_dbname`), so databases created
+Authentication is looked up in the `postgres` database (`auth_dbname`, set by the operator in
+the generated `pgbouncer.ini`, not in `pooler.yaml`), so databases created
 after bootstrap work through the pooler without extra setup (verified).
 
 Requires a CNPG operator whose PgBouncer parameter allowlist includes

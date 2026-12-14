@@ -17,6 +17,11 @@
 #
 # Connect: cnpg-pooler-rw.<namespace>.svc.cluster.local:5432, same user,
 # password and database as the direct connection.
+#
+# Authentication: the operator generates the auth settings (auth_user,
+# auth_query, auth_dbname = postgres) in pgbouncer.ini; they are not set in
+# this file. Because the lookup runs in the postgres database, databases
+# created after bootstrap work without extra setup (verified).
 apiVersion: postgresql.cnpg.io/v1
 kind: Pooler
 metadata:
@@ -51,16 +56,17 @@ spec:
       # Upper bound on server connections, PER PgBouncer instance and PER USER
       # (summed over all databases that user reaches through the pooler).
       # Per user rather than per database: a workload's footprint stays fixed
-      # however many databases it touches. Budget against max_connections:
-      #   instances(2) x max_user_connections(25) = 50 per pooled user,
+      # however many databases it touches. There is no global cap in
+      # PgBouncer. Budget against the cluster's max_connections (500):
+      #   instances(2) x max_user_connections(20) = 40 per pooled user,
       #   + direct clients + replication/monitoring + superuser_reserved.
-      # With max_connections=100 that leaves room for one pooled user;
-      # before pooling a second one, lower this or raise max_connections.
       default_pool_size: "20"
-      max_user_connections: "25"
+      max_user_connections: "20"
       # Clients beyond the pool wait in PgBouncer instead of being refused.
       # Keep below the container's open-file limit (1024): every client and
-      # every server connection is one fd.
+      # every server connection is one fd. Server fds grow with the number of
+      # pooled users (up to max_user_connections each, per instance): recheck
+      # this sum, together with the max_connections budget, when adding users.
       max_client_conn: "900"
       # Drivers that prepare statements server-side (asyncpg, psycopg3 after
       # its prepare threshold, JDBC) need this in transaction mode; 0 would make
@@ -89,8 +95,9 @@ spec:
         # One PgBouncer per node, so losing a node drops at most half the
         # client connections (they reconnect to the other instance).
         # Required, not preferred: with "preferred", a surging rolling update
-        # placed both new pods on the same node (measured). The rollout
-        # strategy below is what keeps a required rule from getting stuck.
+        # placed both new pods on the same node (measured). The
+        # deploymentStrategy (maxSurge 0) near the top of this spec is what
+        # keeps a required rule from getting stuck.
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             - topologyKey: kubernetes.io/hostname
