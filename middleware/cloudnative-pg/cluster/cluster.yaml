@@ -72,9 +72,37 @@ spec:
     size: 10Gi
     storageClass: ceph-block
 
+  # max_connections 500 (default 100). Idle connections are cheap but not
+  # free. Measured on a test cluster: 450 open backends added ~600 MB of
+  # anonymous memory (~1.3 MB each); backends of a real application with warm
+  # catalog caches measured 2-3 MB each. So 500 is up to ~1.5 GB on top of
+  # shared_buffers (128 MB default), plus work_mem/autovacuum peaks: ~2.2 GB
+  # worst case. Page cache counts against the limit too but is reclaimed
+  # first. 2Gi left too little room, hence 4Gi; requests follow so the
+  # scheduler reserves what a busy instance really uses. CPU is unchanged:
+  # idle connections cost no CPU.
+  #
+  # Raising max_connections restarts PostgreSQL: the operator rolls replicas
+  # first, then the primary per primaryUpdateMethod below (measured: 8.7 s
+  # write gap with switchover).
+  #
+  # Do NOT lower it by just applying a smaller value. A standby refuses to run
+  # with a lower max_connections than its primary ("recovery aborted because
+  # of insufficient parameter settings"), and the operator restarts replicas
+  # first, so the first replica crash-loops (seen on a test cluster). Lower it
+  # on the primary first, or not at all.
+  #
+  # The Pooler (../pooler/pooler.yaml) budgets against this value: it may open
+  # 2 instances x max_user_connections(20) = 40 server connections per pooled
+  # user (one pooled user today). Lowering max_connections, or pooling more
+  # users, means re-checking that sum plus direct clients and replication.
+  postgresql:
+    parameters:
+      max_connections: "500"
+
   resources:
-    requests: {cpu: 500m, memory: 1Gi}
-    limits:   {cpu: "2",  memory: 2Gi}
+    requests: {cpu: 500m, memory: 2Gi}
+    limits:   {cpu: "2",  memory: 4Gi}
 
   # ── 备份:连续 WAL 归档 + 基础备份 → Ceph RGW ────────────────────────
   # Ceph 的磁盘冗余防得住掉盘掉机,防不住误删/写坏 —— 三个副本会一起把错误写下去。

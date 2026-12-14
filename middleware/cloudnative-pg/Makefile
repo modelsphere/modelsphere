@@ -10,6 +10,8 @@
 # 首次安装顺序: setup → plugin → app-secret → cluster
 
 VERSION        ?= 0.29.0     # operator chart(appVersion 1.30.0)
+# When bumping VERSION: also bump the digest-pinned PgBouncer image in pooler/pooler.yaml
+# (it does not follow the operator) and pre-pull it on the database nodes.
 PLUGIN_VERSION ?= 0.8.0      # barman-cloud plugin chart(appVersion v0.15.0)
 NS             ?= cnpg-system
 DB_NS          ?= middleware
@@ -22,7 +24,7 @@ APP_DB         ?= minimaxh3
 
 # 目录名 cluster/ 跟 target 名 cluster 撞车,不声明 .PHONY 的话 make 会认为
 # 「目标已存在且比依赖新」直接跳过,输出 "make: 'cluster' is up to date." —— 踩过。
-.PHONY: install setup plugin cluster cluster-dry status backup-now
+.PHONY: install setup plugin cluster cluster-dry pooler pooler-dry status backup-now
 
 # ── operator ──────────────────────────────────────────────────────────
 
@@ -87,6 +89,15 @@ cluster-dry:
 
 cluster:
 	kubectl apply -n ${DB_NS} -f ./cluster/
+
+# ── Connection pooler ─────────────────────────────────────────────────
+# Kept out of cluster/ on purpose: `make cluster` re-applies the Cluster CR, and
+# adding a Pooler must never ride along with a database spec change.
+pooler-dry:
+	kubectl apply -n ${DB_NS} -f ./pooler/ --dry-run=server
+
+pooler:
+	kubectl apply -n ${DB_NS} -f ./pooler/
 
 status:
 	kubectl -n ${DB_NS} get cluster,pod,pvc -l cnpg.io/cluster=cnpg

@@ -1,0 +1,118 @@
+# PgBouncer in front of the shared cluster, managed by the CNPG operator.
+#
+# Who uses it: workloads that keep many idle connections in a client-side pool.
+# PgBouncer multiplexes them onto a small, bounded number of server connections,
+# so the cluster's max_connections does not have to grow with the client count
+# (raising max_connections needs a PostgreSQL restart; adding a Pooler does not).
+#
+# Who does NOT need it: workloads that open one connection per operation and
+# hold none while idle (H3 today). They keep connecting to cnpg-rw directly.
+#
+# Creating this object is invisible to existing clients:
+#   - it creates its own Deployment and a Service named after the Pooler
+#     (cnpg-pooler-rw); cnpg-rw / cnpg-ro / cnpg-r are untouched;
+#   - the operator adds an auth role + lookup function on the primary; no
+#     restart and no configuration reload of the instances (measured);
+#   - an idle Pooler holds zero server connections (it connects on demand).
+#
+# Connect: cnpg-pooler-rw.<namespace>.svc.cluster.local:5432, same user,
+# password and database as the direct connection.
+#
+# Authentication: the operator generates the auth settings (auth_user,
+# auth_query, auth_dbname = postgres) in pgbouncer.ini; they are not set in
+# this file. Because the lookup runs in the postgres database, databases
+# created after bootstrap work without extra setup (verified).
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: cnpg-pooler-rw
+spec:
+  cluster:
+    name: cnpg
+  # rw = always the current primary; follows failover/switchover on its own.
+  type: rw
+  instances: 2
+
+  # Replace pods one at a time WITHOUT surging: stop one, then start its
+  # replacement on the node it freed. With the default surge, the extra pod
+  # needs a database node that has no PgBouncer yet; while a database node is
+  # down there is none, it stays Pending and the rollout never finishes.
+  # Cost: one of the two instances is briefly absent during a rollout; the
+  # clients it held reconnect to the other one (a surging rollout disconnects
+  # them too, when the old pod terminates).
+  deploymentStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+
+  pgbouncer:
+    # transaction: a server connection is lent per transaction, then returned.
+    # This is where the savings come from. Clients must not rely on session
+    # state across transactions: plain SET, session advisory locks,
+    # LISTEN/NOTIFY, temp tables. (SET LOCAL and pg_advisory_xact_lock are fine.)
+    poolMode: transaction
+    parameters:
+      # Upper bound on server connections, PER PgBouncer instance and PER USER
+      # (summed over all databases that user reaches through the pooler).
+      # Per user rather than per database: a workload's footprint stays fixed
+      # however many databases it touches. There is no global cap in
+      # PgBouncer. Budget against the cluster's max_connections (500):
+      #   instances(2) x max_user_connections(20) = 40 per pooled user,
+      #   + direct clients + replication/monitoring + superuser_reserved.
+      default_pool_size: "20"
+      max_user_connections: "20"
+      # Clients beyond the pool wait in PgBouncer instead of being refused.
+      # Keep below the container's open-file limit (1024): every client and
+      # every server connection is one fd. Server fds grow with the number of
+      # pooled users (up to max_user_connections each, per instance): recheck
+      # this sum, together with the max_connections budget, when adding users.
+      max_client_conn: "900"
+      # Drivers that prepare statements server-side (asyncpg, psycopg3 after
+      # its prepare threshold, JDBC) need this in transaction mode; 0 would make
+      # them fail with "prepared statement ... does not exist".
+      max_prepared_statements: "200"
+      # Return idle server connections after 5 minutes so a traffic burst does
+      # not pin server slots for long.
+      server_idle_timeout: "300"
+
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: cnpg-pooler
+    spec:
+      # Run on the nodes that host the database instances: the image is already
+      # cached there (a cold pull of this image has taken 17-32 minutes through
+      # the registry mirror), and the hop to the primary stays short.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  cnpg.io/cluster: cnpg
+                  cnpg.io/podRole: instance
+        # One PgBouncer per node, so losing a node drops at most half the
+        # client connections (they reconnect to the other instance).
+        # Required, not preferred: with "preferred", a surging rolling update
+        # placed both new pods on the same node (measured). The
+        # deploymentStrategy (maxSurge 0) near the top of this spec is what
+        # keeps a required rule from getting stuck.
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  cnpg.io/poolerName: cnpg-pooler-rw
+      containers:
+        - name: pgbouncer
+          # Pinned by digest; same image the operator would pick by default,
+          # pinned so an operator upgrade does not trigger a re-pull. It does
+          # not follow operator upgrades: bump it when you upgrade CNPG.
+          image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b
+          # The operator sets no requests/limits by default. These nodes also
+          # run the database; cap PgBouncer so it cannot crowd it out.
+          # PgBouncer is single-threaded: more than one core is never used.
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits:   {cpu: "1",  memory: 256Mi}

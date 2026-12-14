@@ -172,6 +172,91 @@ string:
 kubectl -n middleware get secret cnpg-rw -o jsonpath='{.data.password}' | base64 -d; echo
 ```
 
+## Connection pooler (PgBouncer)
+
+`pooler/pooler.yaml` adds a CNPG `Pooler` named `cnpg-pooler-rw`: two PgBouncer instances in
+transaction mode, always pointing at the current primary.
+
+| Service | Purpose |
+|---|---|
+| `cnpg-pooler-rw.middleware.svc` | primary through PgBouncer — for workloads that keep many idle pooled connections |
+
+Use it when a workload holds a client-side pool per replica (dozens of replicas x several
+idle connections each). PgBouncer folds those onto at most `instances x max_user_connections`
+(2 x 20 = 40) server connections **per user**, so `max_connections` does not have to
+follow the client count. Raising `max_connections` restarts PostgreSQL; adding or resizing the Pooler does not.
+Workloads that open one connection per operation and keep none idle (H3) gain nothing from it
+and stay on `cnpg-rw`.
+
+```bash
+make pooler-dry   # server-side dry-run
+make pooler       # applies ./pooler/ only — never the Cluster CR
+```
+
+It is kept out of `cluster/` so that `make cluster` (which re-applies the Cluster CR) and
+adding the Pooler can never happen in the same step.
+
+What applying it does, measured on the test cluster:
+
+- creates a Deployment and the `cnpg-pooler-rw` Service; `cnpg-rw`/`-ro`/`-r` are untouched;
+- the operator adds an auth role and lookup function on the primary — **no restart and no
+  configuration reload** of the instances (start times and `pg_conf_load_time()` unchanged);
+- existing direct connections are not interrupted;
+- an idle Pooler holds **zero** server connections.
+
+Before moving a workload onto it, check that it does not depend on session state across
+transactions: plain `SET` (use `SET LOCAL`), session advisory locks (`pg_advisory_lock`;
+`pg_advisory_xact_lock` is fine), `LISTEN`/`NOTIFY`, temporary tables, or SQL-level
+`PREPARE`/`EXECUTE`. Protocol-level prepared statements (asyncpg, psycopg3, JDBC) work:
+`max_prepared_statements` is set for them.
+
+Placement: the pods run only on nodes that host a database instance, one per node. The
+PgBouncer image is then already cached where it lands; a cold pull through a registry mirror
+has taken over 15 minutes. Rollouts replace one pod at a time without surging
+(`maxSurge: 0`): with a surge, the extra pod would need a database node with no PgBouncer
+yet, and while a database node is down there is none — the rollout would hang. (Making the
+one-per-node rule merely "preferred" was tried instead: a rollout then put both pods on the
+same node.) Two PgBouncer pods therefore need at least two nodes running a `cnpg` instance;
+if the Cluster is scaled to one instance, or two instances end up on the same node, the
+second pod stays Pending until there are two again.
+
+Budget: the cap is `max_user_connections`, enforced per PgBouncer instance **and per user**
+(summed over every database that user reaches through the pooler) — not a global one, and
+not per database; PgBouncer has no global server-connection cap. The server connections the
+pooler may open are `instances x max_user_connections x users behind the pooler` — 40 per
+pooled user. That plus direct clients, replication, monitoring and
+`superuser_reserved_connections` must fit under `max_connections` (500, set in
+`cluster/cluster.yaml`). `max_db_connections` is deliberately not set: a per-database cap
+would let one workload's footprint grow with the number of databases it uses. For a hard
+per-role cap counted across both PgBouncer instances, PostgreSQL's
+`ALTER ROLE ... CONNECTION LIMIT n` works as a backstop — but logins over it are refused,
+not queued, so it is not the primary limit.
+
+`max_connections` was raised from the default 100 to 500 together with the instance memory
+(limit 2Gi -> 4Gi, request 1Gi -> 2Gi). Measured: 450 open backends added ~600 MB (~1.3 MB
+each; 2-3 MB each for a real application's warm backends), so 500 connections is up to
+~1.5 GB on top of shared buffers, ~2.2 GB worst case with work_mem and autovacuum. Applying
+that change restarts PostgreSQL (replicas first, then a switchover of the primary; measured
+write gap 8.7 s).
+
+**Never lower `max_connections` by just applying a smaller value.** A standby will not run
+with a lower value than its primary ("recovery aborted because of insufficient parameter
+settings"), and the operator restarts the replicas first — on a test cluster the first
+replica crash-looped until the value was raised again. Clusters whose live Cluster CR
+has drifted from `cluster/cluster.yaml` should not get it through `make cluster` blindly —
+diff first (`kubectl diff -n middleware -f ./cluster/`).
+
+Authentication is looked up in the `postgres` database (`auth_dbname`, set by the operator in
+the generated `pgbouncer.ini`, not in `pooler.yaml`), so databases created
+after bootstrap work through the pooler without extra setup (verified).
+
+Requires a CNPG operator whose PgBouncer parameter allowlist includes
+`max_prepared_statements` (the version pinned in the Makefile does).
+
+The PgBouncer image is pinned by digest, so it does **not** follow operator upgrades: when
+you upgrade CNPG, bump it to the version that operator ships, and pre-pull it on the
+database nodes first.
+
 ## Backup bucket
 
 `cluster/bucket.yaml` requests the bucket declaratively through rook's `ceph-bucket`
