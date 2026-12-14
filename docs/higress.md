@@ -78,9 +78,10 @@ applies `gateway-api/openresty/` exactly as before. A cluster without a Gateway
 sets `higress.gateway.serviceType: NodePort` (and optionally `httpNodePort`).
 
 The Gateway has its own stream idle timeout, and it applies to requests
-through Higress too: cilium-operator's `proxy-stream-idle-timeout-seconds`,
-300 s by default. Raise it to at least `idleTimeoutSeconds`, or the Gateway cuts
-a non-streaming answer that takes longer.
+through Higress too: cilium-operator's `proxy-stream-idle-timeout-seconds`.
+The Cilium this repository installs sets it to 3600 s (Cilium's own default is
+300 s). A Gateway installed some other way needs it at least as long as
+`idleTimeoutSeconds`, or it cuts a non-streaming answer that takes longer.
 
 **autoconfig.** Higress needs autoconfig 0.5.0 or later, with the ModelFleet
 and APIConsumer controllers; the helmfile refuses an older
