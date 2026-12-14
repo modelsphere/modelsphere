@@ -17,6 +17,7 @@ Most day-to-day changes are to a model's values file.
 |---|---|
 | Deploy a new model, or remove one | [deploy-a-model.md](deploy-a-model.md) |
 | Set rate limits on a model's route, turn on API keys | [openresty.md](openresty.md) |
+| Give clients an OpenAI-compatible `/v1/...` entry with their own API keys (Higress) | [higress.md](higress.md) |
 | Tune the cache-aware router (CART) | [cart.md](cart.md) |
 | Let a model scale with load, or pin its replica count | [autoscaling.md](autoscaling.md) |
 | Upgrade or reconfigure anything without dropping requests | [rolling-updates.md](rolling-updates.md) |
@@ -29,3 +30,7 @@ Most day-to-day changes are to a model's values file.
 - Check that `ENV` and `kubectl config current-context` point at the same
   cluster; nothing checks this for you.
 - Upgrade with the full values file (`-f`), not `--reuse-values`.
+- A cluster installed before Higress gets it on the next apply, together with
+  autoconfig 0.5.2. Apply autoconfig's CRDs by hand first, since `helm upgrade`
+  does not update `crds/`. To keep Higress off, set `enabled.higress: false` in
+  the environment file. See [higress.md](higress.md).

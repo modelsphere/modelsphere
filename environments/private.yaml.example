@@ -64,6 +64,9 @@
 enabled:
   cilium: false               # the CNI. See above: true if this helmfile is to
                               # install it, and permanently true afterwards.
+  higress: false              # the OpenAI-compatible entry in front of openresty.
+                              # Needs registryMode: upstream (its gateway fetches
+                              # wasm plugins from the internet).
   gpuOperator: false          # drivers + the NVIDIA device plugin. Off assumes
                               # your nodes already advertise nvidia.com/gpu --
                               # without that the engine pod stays Pending.
