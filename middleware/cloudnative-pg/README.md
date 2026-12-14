@@ -172,6 +172,52 @@ string:
 kubectl -n middleware get secret cnpg-rw -o jsonpath='{.data.password}' | base64 -d; echo
 ```
 
+## Connection pooler (PgBouncer)
+
+`pooler/pooler.yaml` adds a CNPG `Pooler` named `cnpg-pooler-rw`: two PgBouncer instances in
+transaction mode, always pointing at the current primary.
+
+| Service | Purpose |
+|---|---|
+| `cnpg-pooler-rw.middleware.svc` | primary through PgBouncer — for workloads that keep many idle pooled connections |
+
+Use it when a workload holds a client-side pool per replica (dozens of replicas x several
+idle connections each). PgBouncer folds those onto at most `instances x max_db_connections`
+(2 x 25 = 50) server connections, so `max_connections` does not have to follow the client
+count. Raising `max_connections` restarts PostgreSQL; adding or resizing the Pooler does not.
+Workloads that open one connection per operation and keep none idle (H3) gain nothing from it
+and stay on `cnpg-rw`.
+
+```bash
+make pooler-dry   # server-side dry-run
+make pooler       # applies ./pooler/ only — never the Cluster CR
+```
+
+It is kept out of `cluster/` so that `make cluster` (which re-applies the Cluster CR) and
+adding the Pooler can never happen in the same step.
+
+What applying it does, measured on the test cluster:
+
+- creates a Deployment and the `cnpg-pooler-rw` Service; `cnpg-rw`/`-ro`/`-r` are untouched;
+- the operator adds an auth role and lookup function on the primary — **no restart and no
+  configuration reload** of the instances (start times and `pg_conf_load_time()` unchanged);
+- existing direct connections are not interrupted;
+- an idle Pooler holds **zero** server connections.
+
+Before moving a workload onto it, check that it does not depend on session state across
+transactions: plain `SET` (use `SET LOCAL`), session advisory locks (`pg_advisory_lock`;
+`pg_advisory_xact_lock` is fine), `LISTEN`/`NOTIFY`, temporary tables, or SQL-level
+`PREPARE`/`EXECUTE`. Protocol-level prepared statements (asyncpg, psycopg3, JDBC) work:
+`max_prepared_statements` is set for them.
+
+Placement: the pods are pinned to nodes that run a database instance (one per node). The
+PgBouncer image is then already cached where it lands; a cold pull through a registry mirror
+has taken over 15 minutes.
+
+Budget: if `max_db_connections` or `instances` grows, check it still fits under
+`max_connections` together with direct clients, replication, monitoring and
+`superuser_reserved_connections`.
+
 ## Backup bucket
 
 `cluster/bucket.yaml` requests the bucket declaratively through rook's `ceph-bucket`

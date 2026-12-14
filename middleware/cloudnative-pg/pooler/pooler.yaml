@@ -1,0 +1,91 @@
+# PgBouncer in front of the shared cluster, managed by the CNPG operator.
+#
+# Who uses it: workloads that keep many idle connections in a client-side pool.
+# PgBouncer multiplexes them onto a small, bounded number of server connections,
+# so the cluster's max_connections does not have to grow with the client count
+# (raising max_connections needs a PostgreSQL restart; adding a Pooler does not).
+#
+# Who does NOT need it: workloads that open one connection per operation and
+# hold none while idle (H3 today). They keep connecting to cnpg-rw directly.
+#
+# Creating this object is invisible to existing clients:
+#   - it creates its own Deployment and a Service named after the Pooler
+#     (cnpg-pooler-rw); cnpg-rw / cnpg-ro / cnpg-r are untouched;
+#   - the operator adds an auth role + lookup function on the primary; no
+#     restart and no configuration reload of the instances (measured);
+#   - an idle Pooler holds zero server connections (it connects on demand).
+#
+# Connect: cnpg-pooler-rw.<namespace>.svc.cluster.local:5432, same user,
+# password and database as the direct connection.
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: cnpg-pooler-rw
+spec:
+  cluster:
+    name: cnpg
+  # rw = always the current primary; follows failover/switchover on its own.
+  type: rw
+  instances: 2
+
+  pgbouncer:
+    # transaction: a server connection is lent per transaction, then returned.
+    # This is where the savings come from. Clients must not rely on session
+    # state across transactions: plain SET, session advisory locks,
+    # LISTEN/NOTIFY, temp tables. (SET LOCAL and pg_advisory_xact_lock are fine.)
+    poolMode: transaction
+    parameters:
+      # Upper bound on server connections, PER PgBouncer instance and per
+      # database. Budget against the cluster's max_connections:
+      #   instances(2) x max_db_connections(25) = 50 for pooled clients,
+      #   + direct clients + replication/monitoring + superuser_reserved.
+      # Raise it together with max_connections, not on its own.
+      default_pool_size: "20"
+      max_db_connections: "25"
+      # Clients beyond the pool wait in PgBouncer instead of being refused.
+      # Keep below the container's open-file limit (1024): every client and
+      # every server connection is one fd.
+      max_client_conn: "900"
+      # Drivers that prepare statements server-side (asyncpg, psycopg3 after
+      # its prepare threshold, JDBC) need this in transaction mode; 0 would make
+      # them fail with "prepared statement ... does not exist".
+      max_prepared_statements: "200"
+      # Return idle server connections after 5 minutes so a traffic burst does
+      # not pin server slots for long.
+      server_idle_timeout: "300"
+
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: cnpg-pooler
+    spec:
+      # Run on the nodes that host the database instances: the image is already
+      # cached there (a cold pull of this image has taken 17-32 minutes through
+      # the registry mirror), and the hop to the primary stays short.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  cnpg.io/cluster: cnpg
+                  cnpg.io/podRole: instance
+        # One PgBouncer per node, so losing a node drops at most half the
+        # client connections (they reconnect to the other instance).
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  cnpg.io/poolerName: cnpg-pooler-rw
+      containers:
+        - name: pgbouncer
+          # Pinned by digest; same image the operator would pick by default,
+          # pinned so an operator upgrade does not trigger a re-pull.
+          image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b
+          # The operator sets no requests/limits by default. These nodes also
+          # run the database; cap PgBouncer so it cannot crowd it out.
+          # PgBouncer is single-threaded: more than one core is never used.
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits:   {cpu: "1",  memory: 256Mi}
