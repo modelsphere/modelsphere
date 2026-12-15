@@ -205,6 +205,14 @@ need a one-off delete:
 - Clusters that want video observability: set `enabled.videoObservability: true`
   and apply. The kept names update `grafana-dashboard-h3` and
   `lvm-serving-rules` in place. Still delete `grafana-dashboard-phanmovie-m1`.
+- A cluster that keeps the old `lvm-serving-rules` keeps
+  `PhanmovieRetainedFailuresIncreased` until the merged rules are applied
+  (`make video-rules`, or helmfile apply with `enabled.videoObservability: true`),
+  which replaces `lvm-serving-rules` in place because the object name is
+  unchanged. `lvm-serving.yaml` left the default `llmAlerts` path, so a cluster
+  that runs H3 / Phanmovie must set `enabled.videoObservability: true` in its
+  own environment file (not in this repo) before the next helmfile apply or
+  reinstall, or it gets no new video rules.
 
 ```bash
 kubectl -n monitoring delete configmap grafana-dashboard-phanmovie-m1
