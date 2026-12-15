@@ -2,7 +2,7 @@
 
 Starting with Console `0.3.0`, node-level model weight management (**Model Files** / `model-store`) and multi-member fleet serving (**Model Serving** / `console-inference-fleets`) are packaged as independent Helm plugins rather than compiled into Console.
 
-Each plugin ships its own backend, frontend bundle, and self-registering Console `Plugin`, `ReverseProxy`, and `IAMRole` custom resources (gated on `.Capabilities.APIVersions.Has`, so every chart also installs standalone on clusters without Console).
+Each plugin ships its own backend, frontend bundle, and self-registering Console `Plugin`, `ReverseProxy`, and `IAMRole` custom resources (gated on `.Capabilities.APIVersions.Has`), so plain `helm upgrade --install` registers the plugin into Console automatically with no separate CLI required.
 
 | Plugin | Chart | What it adds to Console |
 |---|---|---|
@@ -21,11 +21,64 @@ Each plugin ships its own backend, frontend bundle, and self-registering Console
    rm -rf /tmp/console-chart
    ```
 
-3. For **`console-inference-fleets`**, `swissd` and `autoconfig` (which owns the `ModelFleet` CRD) must be installed in the cluster.
+3. For **`console-inference-fleets`**, `swissd`, `autoconfig` (which owns the `ModelFleet` CRD), and the target fleet namespace (default `llm-route`) must exist in the cluster.
 
-## Option 1: Install with `modelsphere` CLI (recommended)
+## Option 1: Install with Helm (recommended)
 
-The `modelsphere` CLI (built from [modelsphere/console](https://github.com/modelsphere/console): `go build ./cmd/modelsphere` or `./install.sh --cli-only`) discovers the deployed Console release, binds platform capabilities, validates compatibility, and installs plugins by short name:
+Charts published in `modelsphere/helm-charts` (`https://modelsphere.github.io/helm-charts`) default to public Docker Hub images (`4pdosc/*`). Where GHCR is reachable, you can alternatively pull directly from `oci://ghcr.io/modelsphere/charts/<chart>`.
+
+```bash
+helm repo add modelsphere https://modelsphere.github.io/helm-charts
+helm repo update
+```
+
+### Model Files (`model-store`)
+
+Configure the node directories where model weights live (`config.modelDirs`). If your GPU nodes carry taints, pass tolerations for the `model-store-agent` DaemonSet:
+
+```bash
+helm upgrade --install model-store modelsphere/model-store \
+  --version 0.3.0 \
+  --namespace console \
+  --set 'config.modelDirs={/mnt/disk0/models}' \
+  --set 'agent.tolerations[0].operator=Exists' \
+  --wait
+```
+
+### Model Serving (`console-inference-fleets`)
+
+Install into the same namespace as Console and `swissd`, pointing `swiss.*` at the `swissd` Service and its `swissd-auth` Secret, and `inferenceFleets.namespace` at your model routing namespace (default `llm-route` in this helmfile). Optionally set `prometheus.url` to show 24-hour inference request trends on the homepage:
+
+```bash
+helm upgrade --install inference-fleets modelsphere/console-inference-fleets \
+  --version 0.3.1 \
+  --namespace console \
+  --set swiss.endpoint=http://swissd.console.svc:80 \
+  --set swiss.apiKeyRef=swissd-auth \
+  --set swiss.apiKeyKey=proxyKey \
+  --set inferenceFleets.namespace=llm-route \
+  --set prometheus.url=http://kube-prometheus-stack-prometheus.monitoring.svc:9090 \
+  --wait
+```
+
+> If your Console release uses a different release name or namespace (for example release `modelsphere-console` in namespace `console-system`), also pass `--set console.namespace=console-system` and `--set 'console.podLabels.app\.kubernetes\.io/instance=modelsphere-console'` so the NetworkPolicy allows Console pods to reach `fleetd`, and adjust `swiss.endpoint` / `swiss.apiKeyRef` to match your `swissd` deployment.
+
+If your chart repository mirror does not yet carry the target `console-inference-fleets` version, you can install directly from OCI and keep Docker Hub images (`4pdosc/fleetd`):
+
+```bash
+helm upgrade --install inference-fleets oci://ghcr.io/modelsphere/charts/console-inference-fleets \
+  --version 0.3.1 \
+  --namespace console \
+  --set image.repository=4pdosc/fleetd \
+  --set swiss.endpoint=http://swissd.console.svc:80 \
+  --set swiss.apiKeyRef=swissd-auth \
+  --set inferenceFleets.namespace=llm-route \
+  --wait
+```
+
+## Option 2: Install with `modelsphere` CLI (optional)
+
+If you already use the `modelsphere` CLI (built from [modelsphere/console](https://github.com/modelsphere/console): `go build ./cmd/modelsphere` or `./install.sh --cli-only`), it can auto-discover the deployed Console release, bind platform capabilities, and install plugins by short name:
 
 ```bash
 # Install Model Files (model-store) and Model Serving (console-inference-fleets)
@@ -42,58 +95,8 @@ modelsphere plugin install inference-fleets --versions environments/default.yaml
 
 # Install from an in-cluster or private ChartMuseum (or custom --version)
 modelsphere plugin install model-store --repo http://<chartmuseum>:8080 --version 0.3.0
-modelsphere plugin install inference-fleets --repo http://<chartmuseum>:8080 --version 0.3.0 -f fleet-values.yaml
+modelsphere plugin install inference-fleets --repo http://<chartmuseum>:8080 --version 0.3.1 -f fleet-values.yaml
 ```
-
-## Option 2: Install directly with Helm
-
-Charts published in `modelsphere/helm-charts` (`https://modelsphere.github.io/helm-charts`) default to public Docker Hub images (`4pdosc/*`). Where GHCR is reachable, you can alternatively install directly from `oci://ghcr.io/modelsphere/charts/<chart>`.
-
-```bash
-helm repo add modelsphere https://modelsphere.github.io/helm-charts
-helm repo update
-```
-
-### Model Files (`model-store`)
-
-Configure the node directories where model weights live (`config.modelDirs`) and any model catalogs used for discovery:
-
-```bash
-helm upgrade --install model-store modelsphere/model-store \
-  --namespace console \
-  --set 'config.modelDirs={/mnt/disk0/models}' \
-  --set 'agent.tolerations[0].operator=Exists'
-```
-
-If `modelsphere/helm-charts` does not yet carry the target version, pull directly from OCI and override the Docker Hub mirror images if your nodes cannot reach `ghcr.io`:
-
-```bash
-helm upgrade --install model-store oci://ghcr.io/modelsphere/charts/model-store \
-  --version 0.3.0 \
-  --namespace console \
-  --set agent.image.repository=4pdosc/model-store-agent \
-  --set server.image.repository=4pdosc/model-stored \
-  --set 'config.modelDirs={/mnt/disk0/models}'
-```
-
-### Model Serving (`console-inference-fleets`)
-
-Point `swiss.*` at the `swissd` Service and auth Secret in the same namespace, and set `inferenceFleets.namespace` to your model routing namespace (default `llm-route` in this helmfile). Optionally set `prometheus.url` to show 24-hour inference request trends on the homepage:
-
-```bash
-helm upgrade --install inference-fleets modelsphere/console-inference-fleets \
-  --namespace console \
-  --set console.namespace=console \
-  --set console.serviceName=console-console \
-  --set swiss.endpoint=http://swissd.console.svc:80/api \
-  --set swiss.apiKeyRef=swissd-auth \
-  --set swiss.apiKeyKey=proxyKey \
-  --set inferenceFleets.namespace=llm-route \
-  --set prometheus.url=http://kube-prometheus-stack-prometheus.monitoring.svc:9090 \
-  --wait
-```
-
-(If your Console release lives in another namespace such as `console-system` and uses a copied `swiss-proxy-key` Secret, adjust `--namespace`, `console.namespace`, `console.serviceName`, and `swiss.*` accordingly.)
 
 ## Verify registration
 
@@ -102,21 +105,18 @@ Once the Helm releases are deployed, Console automatically discovers the `Plugin
 ```bash
 kubectl get plugins.modelsphere.dev
 kubectl -n console get reverseproxies.iam.theriseunion.io
-# Or with the CLI:
-modelsphere plugin list
 ```
 
-Both `modelsphere.dev--model-files` and `modelsphere.dev--inference-fleets` should report `PHASE: Installed`.
+Both `modelsphere.dev--model-files` and `modelsphere.dev--inference-fleets` should report `PHASE: Installed`. (With the optional CLI, you can also run `modelsphere plugin list`.)
 
 ## Uninstall
 
 ```bash
-modelsphere plugin uninstall model-files
-modelsphere plugin uninstall inference-fleets
-# Or directly via Helm:
 helm -n console uninstall model-store inference-fleets
 ```
 
-## Helmfile integration note
+(Or with the optional CLI: `modelsphere plugin uninstall model-files` / `modelsphere plugin uninstall inference-fleets`.)
 
-Default version pins in `environments/default.yaml` (`console`, `modelStore`, `consoleInferenceFleets`) and bundled helmfile releases for these plugins are tracked after `modelsphere/helm-charts` publishes the corresponding `0.3.x` charts.
+## Helmfile auto-install roadmap
+
+Once `modelsphere/helm-charts` publishes all corresponding `0.3.x` charts (`model-store 0.3.0` is published; `console-inference-fleets` and `console 0.3.1` are in review), default version pins in `environments/default.yaml` and automatic `helmfile.yaml.gotmpl` releases will install both open-source plugins automatically alongside `console`.
