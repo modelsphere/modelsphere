@@ -124,7 +124,7 @@ versions:
   # overrides.yaml.gotmpl for the online address and offline-images.yaml.gotmpl
   # for the internal-registry one -- so the two cannot drift apart.
   sriovMetricsExporter: "v1.2.0"
-  lws: "v0.9.0"                   # == nvidia/lws/install.sh
+  lws: "v0.11.1"
 
   # openresty 0.1.28, bodylog 0.1.19 (app 0.1.19), bodylog-exporter 0.3.8 (app
   # 0.2.15), autoconfig 0.5.0 and swiss 0.7.4 publish linux/arm64 images as well
@@ -157,7 +157,8 @@ versions:
   # governs that the way it does for everything else. The bundle pulls both, in
   # case a site declares a model after the bundle is built -- which it will,
   # since that is the point of building one bundle for any cluster.
-  sglang: "0.9.41"
+  sglang: "1.0.0"               # the first that starts SGLang 1.0 images: it no
+                                # longer sets SGL_FORCE_SHUTDOWN, which 1.0 refuses
   vllm: "0.9.12"
 
   llmOperator: "0.5.1"
