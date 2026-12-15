@@ -2,14 +2,14 @@
        the gateway-wide plugin config. Routes come from ModelFleet objects via autoconfig.
        Consumers come from APIConsumer objects, also via autoconfig. */}}
 {{- $h := .Values.higress }}
-{{- /* Our two plugins come from `registry`, the same prefix as every other image of
+{{- /* Our plugins come from `registry`, the same prefix as every other image of
        ours, unless higress.plugins names a URL. A bare Docker Hub namespace
        (`4pdosc`) has no host, and the gateway's OCI fetcher needs one. */}}
 {{- $reg := .Values.registry }}
 {{- $first := first (splitList "/" $reg) }}
 {{- if not (or (contains "." $first) (contains ":" $first) (eq $first "localhost")) }}{{ $reg = printf "docker.io/%s" $reg }}{{ end }}
 {{- $plugins := deepCopy $h.plugins }}
-{{- range $key, $name := dict "aiBackendRouter" "ai-backend-router" "aiStreamGuard" "ai-stream-guard" }}
+{{- range $key, $name := dict "aiBackendRouter" "ai-backend-router" "aiStreamGuard" "ai-stream-guard" "modelBinding" "model-binding" }}
 {{-   if not (index $plugins $key) }}
 {{-     $ver := toString (index $.Values.versions (printf "higress%s" (title $key))) }}
 {{-     if or (not $ver) (eq $ver "<nil>") }}

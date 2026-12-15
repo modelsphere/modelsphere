@@ -5,19 +5,21 @@ Higress is the entry clients call. It serves an OpenAI-compatible API at
 
 1. reads `model` from the body and picks that model's route (`model-router`);
 2. checks the caller's API key and the model's allow list (`key-auth`);
-3. records tokens per route, model and caller (`ai-statistics`);
-4. swaps the caller's key for openresty's (`ai-proxy`), so each caller has its
+3. for a caller with model bindings, resolves the name it sent to the bound
+   model (`model-binding`);
+4. records tokens per route, model and caller (`ai-statistics`);
+5. swaps the caller's key for openresty's (`ai-proxy`), so each caller has its
    own key while openresty keeps a single one;
-5. picks one of the model's backends (openresty routes) by tier and weight, and
+6. picks one of the model's backends (openresty routes) by tier and weight, and
    moves on to the next tier when a backend answers 429/502/503/504
    (`ai-backend-router`);
-6. cuts a streamed answer stuck in a repetition loop (`ai-stream-guard`).
+7. cuts a streamed answer stuck in a repetition loop (`ai-stream-guard`).
 
 ```
 client POST /v1/chat/completions {"model":"qwen-trial",...}
   -> model-router   x-higress-llm-model: qwen-trial
   -> Ingress llm-fleet-qwen-trial (matches that header)
-  -> key-auth -> ai-statistics -> ai-proxy -> ai-backend-router
+  -> key-auth -> model-binding -> ai-statistics -> ai-proxy -> ai-backend-router
   -> openresty:8080 /qwen-trial/v1/chat/completions -> engine
 ```
 
@@ -27,7 +29,7 @@ It comes as two releases:
   console).
 - **`higress-llm`**: `modelsphere/higress-llm` from
   [helm-charts](https://github.com/modelsphere/helm-charts/tree/main/charts/higress-llm).
-  It holds the six plugins with their gateway-wide settings, the spill
+  It holds the seven plugins with their gateway-wide settings, the spill
   EnvoyFilter, and an EnvoyFilter that strips gateway-only headers
   (`x-mse-consumer` and the routing headers) from every incoming request.
 
@@ -113,6 +115,33 @@ one consumer only; key-auth rejects its whole config on a duplicate. The keys
 also end up in plain text in the key-auth WasmPlugin, whose config is pushed to
 the data plane as is.
 
+**Model bindings.** By default a caller calls each fleet by the fleet's own
+`modelName`, on every fleet whose `authConsumers` lists it. `spec.models` binds
+names to fleets for one caller instead:
+
+```yaml
+spec:
+  models:
+    - {name: qwen, fleet: qwen-fast}      # this caller's "qwen" is qwen-fast
+    - {name: qwen-fast, fleet: qwen-fast} # a fleet's own name, bound as is
+```
+
+- With a binding in effect, the caller may call exactly its bound names, and
+  `authConsumers` no longer applies to it. A binding needs no entry in the
+  fleet's `authConsumers`, so write access to APIConsumer in a namespace grants
+  every non-public fleet in it.
+- Two callers can bind one name to different fleets, and one fleet can answer
+  to different names for different callers.
+- A name other than the fleet's own `modelName` is an alias. `model-binding`
+  rewrites it to the fleet's name before the request goes upstream.
+- autoconfig refuses a binding, and reports why in `status.models`, when the
+  fleet is missing, on another gateway or public (`["*"]`), when the name is
+  another fleet's `modelName`, or, for an alias, when the gateway lacks the
+  key-auth, model-binding or ai-proxy plugin, or the fleet has no upstream key
+  (`upstreamAuthSecretRef: none`). If every binding is refused, the caller keeps
+  its `authConsumers` grants.
+- Removing the last binding returns the caller to its `authConsumers` grants.
+
 On a ModelFleet, the gateway fields are:
 
 - `spec.gateway.authConsumers`: who may call the model. See
@@ -174,15 +203,15 @@ reaches the client.
 ## Things to know
 
 - **Plugin images.** The four upstream plugins come from Higress's own
-  registry. `ai-backend-router` and `ai-stream-guard` are ours and follow
-  `registry` like our other images: `4pdosc` (the default) pulls from Docker
-  Hub, `modelsphere.tencentcloudcr.com/4pdosc` from the TCR mirror in mainland
-  China (same tags and digests). Their tags are `versions.higressAiBackendRouter`
-  and `versions.higressAiStreamGuard`; a URL in `higress.plugins.*` overrides
-  both.
+  registry. `ai-backend-router`, `ai-stream-guard` and `model-binding` are ours
+  and follow `registry` like our other images: `4pdosc` (the default) pulls from
+  Docker Hub, `modelsphere.tencentcloudcr.com/4pdosc` from the TCR mirror in
+  mainland China (same tags and digests). Their tags are
+  `versions.higressAiBackendRouter`, `versions.higressAiStreamGuard` and
+  `versions.higressModelBinding`; a URL in `higress.plugins.*` overrides both.
 - **An unreachable plugin stalls the gateway.** The gateway pods fetch the
   plugins themselves. If one URL cannot be fetched, configuration stops for
-  every plugin, and new gateway pods never become ready. All six plugins are
+  every plugin, and new gateway pods never become ready. All seven plugins are
   always deployed, so every image must be reachable even before any fleet
   exists. Try a new URL on a test cluster first, and use the mirror on a cluster
   that cannot reach Docker Hub.
