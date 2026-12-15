@@ -32,6 +32,10 @@ place of `console` above.)
 - **Model Serving pages**: deploying a model (`docs/deploy-a-model.md`) lights
   them up — console talks to the `swissd` release over the cluster DNS, no
   extra wiring.
+- **Modular plugins (Console `>= 0.3.0`)**: node model weight management
+  (`model-store`) and multi-member fleet serving (`console-inference-fleets`)
+  are installed as plugins — see [`docs/console-plugins.md`](console-plugins.md)
+  for `modelsphere` CLI and Helm install steps.
 
 swissd runs without persistent storage by default: its sqlite database sits on
 an emptyDir, so the audit log and plan history are lost whenever the pod is
