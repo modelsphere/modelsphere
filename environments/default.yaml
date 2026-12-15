@@ -124,7 +124,7 @@ versions:
   # overrides.yaml.gotmpl for the online address and offline-images.yaml.gotmpl
   # for the internal-registry one -- so the two cannot drift apart.
   sriovMetricsExporter: "v1.2.0"
-  lws: "v0.9.0"                   # == nvidia/lws/install.sh
+  lws: "v0.11.1"
 
   # openresty 0.1.28, bodylog 0.1.19 (app 0.1.19), bodylog-exporter 0.3.8 (app
   # 0.2.15), autoconfig 0.5.0 and swiss 0.7.4 publish linux/arm64 images as well
@@ -157,7 +157,8 @@ versions:
   # governs that the way it does for everything else. The bundle pulls both, in
   # case a site declares a model after the bundle is built -- which it will,
   # since that is the point of building one bundle for any cluster.
-  sglang: "0.9.41"
+  sglang: "1.0.0"               # the first that starts SGLang 1.0 images: it no
+                                # longer sets SGL_FORCE_SHUTDOWN, which 1.0 refuses
   vllm: "0.9.12"
 
   llmOperator: "0.5.1"
@@ -190,12 +191,16 @@ versions:
   # modelsphere/helm-charts: the gateway-wide plugin config on that gateway.
   # Needs an autoconfig with the ModelFleet and APIConsumer controllers.
   # 0.1.2 strips the headers only the gateway may set (x-mse-consumer and the
-  # routing headers) from every request before the plugins.
-  higressLlm: "0.1.2"
-  # Our two Higress plugins (modelsphere/higress), wasm images under `registry`
+  # routing headers) from every request before the plugins. 0.1.3 adds the
+  # model-binding plugin, which serves APIConsumer spec.models bindings. 0.1.4
+  # clears the route cache after the strip, so a forged routing header no
+  # longer picks a route.
+  higressLlm: "0.1.4"
+  # Our Higress plugins (modelsphere/higress), wasm images under `registry`
   # like every other image of ours: oci://<registry>/higress-plugin-<name>:<tag>.
   higressAiBackendRouter: "1.0.1"
   higressAiStreamGuard: "1.0.1"
+  higressModelBinding: "0.1.0"
 
 # ---------------------------------------------------------------- namespaces
 namespaces:
@@ -552,10 +557,10 @@ higress:
 
   # Plugin images, pulled by the gateway pods themselves (not by the node's
   # container runtime, so node registry mirrors do not apply). The four upstream
-  # ones from Higress's registry. Ours (aiBackendRouter, aiStreamGuard) are left
-  # empty: they are taken from `registry` at versions.higressAi*, so choosing
-  # Docker Hub or the TCR mirror for the whole stack is the one `registry` line.
-  # A URL set here wins.
+  # ones from Higress's registry. Ours (aiBackendRouter, aiStreamGuard,
+  # modelBinding) are left empty: they are taken from `registry` at
+  # versions.higress<Name>, so choosing Docker Hub or the TCR mirror for the
+  # whole stack is the one `registry` line. A URL set here wins.
   plugins:
     modelRouter: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/model-router:2.0.4
     keyAuth: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/key-auth:2.0.0
@@ -563,6 +568,7 @@ higress:
     aiProxy: oci://higress-registry.cn-hangzhou.cr.aliyuncs.com/plugins/ai-proxy:2.0.4
     aiBackendRouter: ""
     aiStreamGuard: ""
+    modelBinding: ""
 
 # swissd's RBAC, the swiss chart's rbac.scope.
 #   cluster     one ClusterRole. Simpler: any namespace works and none has to
