@@ -58,20 +58,6 @@ Model Serving needs no settings: it reaches swissd and Console the same way
 the console release does, and watches `namespaces.llmRoute` (autoconfig's
 namespace) for ModelFleets.
 
-### Per-key access through Console
-
-```yaml
-console:
-  publicBaseURL: https://console.example.com/v1
-  site: ""                # empty uses `name`
-```
-
-With `publicBaseURL` set, Console manages which API keys may call which
-ModelFleet (`router.fleetAccess`), binding them on the Higress gateway as
-APIConsumer models, and invocation examples show this address. It must be
-Console's own `/v1` as callers reach it, not the Higress gateway: the gateway
-does not apply Console's key expiry and account checks. Empty leaves this off.
-
 ## Upgrading from Console 0.2.x
 
 helm installs a chart's `crds/` on first install only. Console 0.3.x adds the

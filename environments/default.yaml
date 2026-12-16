@@ -594,18 +594,7 @@ swiss:
   # modelNamespace: llm-demo
   # modelPathTemplate: /mnt/disk0/models/{{name}}
 
-# Console and its two plugins (enabled.consoleInferenceFleets, enabled.modelStore).
-console:
-  # Console's own /v1 as callers reach it from outside, ending in /v1 (e.g.
-  # https://console.example.com/v1). Set, Console manages per-key access to
-  # ModelFleets on the Higress gateway (router.fleetAccess) and shows this
-  # address in invocation examples; empty leaves that off. Needs higress.
-  publicBaseURL: ""
-  # The site ID for that: router.fleetAccess.site and router.selfAPIKeysSite.
-  # Empty uses `name` below.
-  site: ""
-
-# model-store: an agent on each node that reports which model weights are on
+# Console's model-store plugin (enabled.modelStore): an agent on each node that reports which model weights are on
 # disk, and downloads new ones (the Model Files pages).
 modelStore:
   # Where weights live on the nodes; the directory of swiss.modelPathTemplate.

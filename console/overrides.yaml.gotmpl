@@ -41,29 +41,3 @@ platform:
 {{- range $ns := $inferNs | uniq }}
     - {{ $ns | quote }}
 {{- end }}
-
-# Per-key access to ModelFleets on the Higress gateway, only when the
-# environment gives Console's public /v1 (console.publicBaseURL). Keys are then
-# bound to fleets as APIConsumer.spec.models, which needs autoconfig >= 0.5.2
-# and the model-binding plugin (higress-llm >= 0.1.3).
-{{- $public := dig "console" "publicBaseURL" "" .Values }}
-{{- if $public }}
-{{-   if not .Values.enabled.higress }}
-{{-     fail "console.publicBaseURL turns on Console's fleet access, which goes through Higress: set enabled.higress true, or leave console.publicBaseURL empty" }}
-{{-   end }}
-{{-   if not (hasSuffix "/v1" $public) }}
-{{-     fail (printf "console.publicBaseURL is %q: it must be Console's own /v1 address, ending in /v1" $public) }}
-{{-   end }}
-{{-   $site := dig "console" "site" "" .Values | default (dig "name" "" .Values) }}
-{{-   if not $site }}
-{{-     fail "console.publicBaseURL is set but there is no site ID: set console.site (or the cluster's name)" }}
-{{-   end }}
-router:
-  selfAPIKeysSite: {{ $site | quote }}
-  fleetAccess:
-    site: {{ $site | quote }}
-    namespace: {{ .Values.namespaces.llmRoute | quote }}
-    gatewayNamespace: {{ .Values.namespaces.higress | quote }}
-    gatewayURL: http://higress-gateway.{{ .Values.namespaces.higress }}.svc:80
-    publicBaseURL: {{ $public | quote }}
-{{- end }}
