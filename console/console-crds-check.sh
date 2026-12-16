@@ -25,7 +25,7 @@ done
 if [ -n "$missing" ]; then
   echo "console: these CRDs are missing (helm upgrade does not install crds/):$missing" >&2
   echo "Apply the CRDs of the console chart being installed first, e.g." >&2
-  echo "  helm pull modelsphere/console --version <version> --untar && kubectl apply --server-side -f console/crds/" >&2
+  echo "  d=\$(mktemp -d) && helm pull modelsphere/console --version <version> --untar --untardir \"\$d\" && kubectl apply --server-side -f \"\$d/console/crds/\"" >&2
   exit 1
 fi
 echo "console: CRDs present"

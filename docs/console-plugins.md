@@ -78,8 +78,9 @@ presync hook (`console/console-crds-check.sh`) refuses the upgrade until they
 exist. Apply them first:
 
 ```bash
-helm pull modelsphere/console --version 0.3.2 --untar
-kubectl apply --server-side -f console/crds/
+d=$(mktemp -d)
+helm pull modelsphere/console --version 0.3.2 --untar --untardir "$d"
+kubectl apply --server-side -f "$d/console/crds/"
 ```
 
 Without them the console upgrade fails, and the plugins' registration objects
