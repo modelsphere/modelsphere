@@ -171,7 +171,12 @@ versions:
   llmCanaryOperator: "0.2.6"
   # The ModelSphere portal. Published to chartRepo by modelsphere/helm-charts;
   # keep this in step with the chart release there.
-  console: "0.2.2"              # the first with a linux/arm64 image
+  # 0.3.x moves Model Files and Model Serving out of Console into the two
+  # plugin charts below; the three move together. From 0.2.x the upgrade needs
+  # Console's new CRDs applied first (console/console-crds-check.sh says how).
+  console: "0.3.2"
+  consoleInferenceFleets: "0.3.3" # chart console-inference-fleets (fleetd)
+  modelStore: "0.3.0"             # chart model-store
   # swissd, the model deployment backend behind the portal. Same deal.
   swiss: "0.7.4"
   # The in-cluster catalog and engine chart repository swissd deploys from
@@ -305,6 +310,11 @@ enabled:
   llmCanaryOperator: false
   # The portal: console plus swissd as its own release (see the helmfile).
   console: true
+  # Console's plugins, installed only with console. Model Serving
+  # (console-inference-fleets) also needs autoconfig and higress: it creates
+  # ModelFleets, which autoconfig publishes on the Higress gateway.
+  consoleInferenceFleets: true
+  modelStore: true
   # swissd reads the model catalog and the engine charts from catalog-mirror
   # in the cluster rather than GitHub Pages. Off here, where GitHub is
   # reachable; the offline environments turn it on.
@@ -583,6 +593,30 @@ swiss:
   # siteName: this-cluster
   # modelNamespace: llm-demo
   # modelPathTemplate: /mnt/disk0/models/{{name}}
+
+# Console and its two plugins (enabled.consoleInferenceFleets, enabled.modelStore).
+console:
+  # Console's own /v1 as callers reach it from outside, ending in /v1 (e.g.
+  # https://console.example.com/v1). Set, Console manages per-key access to
+  # ModelFleets on the Higress gateway (router.fleetAccess) and shows this
+  # address in invocation examples; empty leaves that off. Needs higress.
+  publicBaseURL: ""
+  # The site ID for that: router.fleetAccess.site and router.selfAPIKeysSite.
+  # Empty uses `name` below.
+  site: ""
+
+# model-store: an agent on each node that reports which model weights are on
+# disk, and downloads new ones (the Model Files pages).
+modelStore:
+  # Where weights live on the nodes; the directory of swiss.modelPathTemplate.
+  modelDirs:
+    - /mnt/disk0/models
+  # The agent runs where models run, so by default it tolerates every taint
+  # (GPU nodes are usually tainted). Narrow both per cluster if needed.
+  agent:
+    nodeSelector: {}
+    tolerations:
+      - operator: Exists
 
 # Cluster label put in front of every alert message by alert-webhook.
 # Required when enabled.alertWebhook is true; each environment sets its own.

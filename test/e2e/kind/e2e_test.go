@@ -51,7 +51,20 @@ var _ = Describe("stack", Ordered, func() {
 		Entry(nil, sloNS, "llm-slo"),
 		Entry(nil, consoleNS, "swissd"),
 		Entry(nil, consoleNS, "console"),
+		Entry(nil, consoleNS, "model-store"),
 	)
+
+	// The plugin chart registers itself with Console; Console installs it and
+	// reports the phase. console-inference-fleets is not here: it needs higress,
+	// which this environment leaves off.
+	It("has the Model Files plugin installed in console", func() {
+		Eventually(func(g Gomega) {
+			out, err := kubectl("get", "plugins.modelsphere.dev", "modelsphere.dev--model-files",
+				"-o", "jsonpath={.status.phase}")
+			g.Expect(err).NotTo(HaveOccurred(), out)
+			g.Expect(out).To(Equal("Installed"))
+		}).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+	})
 
 	// Only in the cilium profile: the Services every other spec goes through
 	// are served by cilium's eBPF kube-proxy replacement, not kube-proxy.

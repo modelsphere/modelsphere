@@ -22,3 +22,48 @@ externalSwiss:
     key: proxyKey
   # swissd creates this the first time the site profile is saved from the web.
   profile: {{ .Values.namespaces.console }}/swissd-profile
+
+# Where Console looks for model releases: the namespaces swissd is granted at
+# namespaced scope (console/swiss-overrides.yaml.gotmpl) -- every models[]
+# entry's namespace and swiss.modelNamespace, llm-demo when there are none.
+{{- $inferNs := list }}
+{{- range $m := (dig "models" (list) .Values) }}
+{{-   $inferNs = append $inferNs (dig "namespace" "llm-demo" $m) }}
+{{- end }}
+{{- with (dig "swiss" "modelNamespace" "" .Values) }}
+{{-   $inferNs = append $inferNs . }}
+{{- end }}
+{{- if not $inferNs }}
+{{-   $inferNs = list "llm-demo" }}
+{{- end }}
+platform:
+  inferenceNamespaces:
+{{- range $ns := $inferNs | uniq }}
+    - {{ $ns | quote }}
+{{- end }}
+
+# Per-key access to ModelFleets on the Higress gateway, only when the
+# environment gives Console's public /v1 (console.publicBaseURL). Keys are then
+# bound to fleets as APIConsumer.spec.models, which needs autoconfig >= 0.5.2
+# and the model-binding plugin (higress-llm >= 0.1.3).
+{{- $public := dig "console" "publicBaseURL" "" .Values }}
+{{- if $public }}
+{{-   if not .Values.enabled.higress }}
+{{-     fail "console.publicBaseURL turns on Console's fleet access, which goes through Higress: set enabled.higress true, or leave console.publicBaseURL empty" }}
+{{-   end }}
+{{-   if not (hasSuffix "/v1" $public) }}
+{{-     fail (printf "console.publicBaseURL is %q: it must be Console's own /v1 address, ending in /v1" $public) }}
+{{-   end }}
+{{-   $site := dig "console" "site" "" .Values | default (dig "name" "" .Values) }}
+{{-   if not $site }}
+{{-     fail "console.publicBaseURL is set but there is no site ID: set console.site (or the cluster's name)" }}
+{{-   end }}
+router:
+  selfAPIKeysSite: {{ $site | quote }}
+  fleetAccess:
+    site: {{ $site | quote }}
+    namespace: {{ .Values.namespaces.llmRoute | quote }}
+    gatewayNamespace: {{ .Values.namespaces.higress | quote }}
+    gatewayURL: http://higress-gateway.{{ .Values.namespaces.higress }}.svc:80
+    publicBaseURL: {{ $public | quote }}
+{{- end }}

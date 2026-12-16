@@ -1,0 +1,23 @@
+# model-store: Console's Model Files pages. A DaemonSet agent reports the
+# model weights on each node's disk and downloads new ones; model-stored
+# serves the pages.
+#
+# Images follow registry; tags follow the chart's appVersion, so an upgrade is
+# versions.modelStore.
+agent:
+  image:
+    repository: {{ .Values.registry }}/model-store-agent
+  nodeSelector: {{ dig "agent" "nodeSelector" (dict) .Values.modelStore | toJson }}
+  tolerations: {{ dig "agent" "tolerations" (list) .Values.modelStore | toJson }}
+server:
+  image:
+    repository: {{ .Values.registry }}/model-stored
+
+config:
+  modelDirs: {{ dig "modelDirs" (list "/mnt/disk0/models") .Values.modelStore | toJson }}
+{{- if dig "enabled" "catalogMirror" false .Values }}
+  # The catalog swissd reads here too: catalog-mirror's copy, not GitHub.
+  catalogs:
+    - name: public
+      url: http://catalog-mirror.{{ .Values.namespaces.console }}.svc/model-catalog/
+{{- end }}

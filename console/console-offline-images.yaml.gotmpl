@@ -1,0 +1,9 @@
+# Offline image addresses for the console release. Referenced from
+# helmfile.yaml.gotmpl only when registryMode is `rewrite`.
+#
+# ChartMuseum (Console's plugin chart store) is a stock ghcr.io image, so host
+# off, path kept: ghcr.io/helm/chartmuseum becomes <registry>/helm/chartmuseum,
+# where offline_load.sh pushed it.
+chartmuseum:
+  image:
+    repository: {{ .Values.registry }}/helm/chartmuseum

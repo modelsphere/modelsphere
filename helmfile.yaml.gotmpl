@@ -1114,11 +1114,57 @@ releases:
     installed: {{ .Values.enabled.console }}
     needs:
       - {{ .Values.namespaces.console }}/swissd
+{{- if semverCompare ">=0.3.0-0" .Values.versions.console }}
+    hooks:
+      # helm leaves crds/ alone on upgrade, and 0.3.x adds ReverseProxy,
+      # Plugin and RoleTemplate. A first install is let through.
+      - events: ["presync"]
+        showlogs: true
+        command: "sh"
+        args:
+          - console/console-crds-check.sh
+          - {{ .Values.namespaces.console | quote }}
+{{- end }}
     labels:
       tier: portal
       part: product
     values:
       - console/overrides.yaml.gotmpl
+{{- if $rewrite }}
+      - console/console-offline-images.yaml.gotmpl
+{{- end }}
+
+  # Console's plugins, each a chart that registers itself with Console (Plugin,
+  # ReverseProxy and IAMRole objects, rendered only once Console's CRDs exist --
+  # hence the needs on console). Versions move with versions.console.
+  - name: inference-fleets
+    namespace: {{ .Values.namespaces.console }}
+    chart: {{ template "chartref" (dict "local" $local "name" "console-inference-fleets" "ver" .Values.versions.consoleInferenceFleets "fallback" "modelsphere/console-inference-fleets") }}
+    version: {{ .Values.versions.consoleInferenceFleets | quote }}
+    installed: {{ and .Values.enabled.console .Values.enabled.consoleInferenceFleets .Values.enabled.autoconfig .Values.enabled.higress }}
+    needs:
+      - {{ .Values.namespaces.console }}/console
+      # ModelFleet's CRD, and the controller that publishes what fleetd creates.
+      - {{ .Values.namespaces.llmRoute }}/autoconfig
+      - {{ .Values.namespaces.higress }}/higress-llm
+    labels:
+      tier: portal
+      part: product
+    values:
+      - console/inference-fleets.yaml.gotmpl
+
+  - name: model-store
+    namespace: {{ .Values.namespaces.console }}
+    chart: {{ template "chartref" (dict "local" $local "name" "model-store" "ver" .Values.versions.modelStore "fallback" "modelsphere/model-store") }}
+    version: {{ .Values.versions.modelStore | quote }}
+    installed: {{ and .Values.enabled.console .Values.enabled.modelStore }}
+    needs:
+      - {{ .Values.namespaces.console }}/console
+    labels:
+      tier: portal
+      part: product
+    values:
+      - console/model-store.yaml.gotmpl
 
   # ─────────────────────────────────────────────────────────────── gang scheduling
   # Volcano schedules an LWS leader+worker group as a unit, so a group either

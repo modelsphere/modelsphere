@@ -128,7 +128,7 @@ curl http://127.0.0.1:8080/qwen/v1/chat/completions \
 | [`docs/configuration.md`](docs/configuration.md) | 运行起来之后需要修改什么、在哪里修改：集群环境文件与模型 values 文件的区别，以及模型、路由与限流、CART、自动伸缩和滚动更新等指南的入口 |
 | [`docs/higress.md`](docs/higress.md) | OpenAI 兼容入口：安装、添加调用方（APIConsumer）和模型（ModelFleet），以及每个网关插件的作用 |
 | [`docs/console.md`](docs/console.md) | 首次打开门户：访问地址、首次登录，以及 Model Serving 页面所需的前提条件 |
-| [`docs/console-plugins.md`](docs/console-plugins.md) | 使用 Helm 安装 Console 插件能力（`model-store` 模型文件、`console-inference-fleets` 模型服务；亦可选用 `modelsphere` CLI） |
+| [`docs/console-plugins.md`](docs/console-plugins.md) | Console 的两个插件：模型文件（`model-store`）和模型服务（`console-inference-fleets`）的开关、配置，以及从 Console 0.2.x 升级 |
 
 ## 社区
 
