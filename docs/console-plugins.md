@@ -18,7 +18,7 @@ In `environments/default.yaml`:
 ```yaml
 versions:
   console: "0.3.2"
-  consoleInferenceFleets: "0.3.3"
+  consoleInferenceFleets: "0.3.4"
   modelStore: "0.3.0"
 
 enabled:
