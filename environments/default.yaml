@@ -161,7 +161,7 @@ versions:
                                 # longer sets SGL_FORCE_SHUTDOWN, which 1.0 refuses
   vllm: "0.9.12"
 
-  llmOperator: "0.5.1"
+  llmOperator: "0.5.2"
   llmslo: "0.5.0"               # decision-gen 0.9.0. Apply its CRDs first, see
                                 # docs/rolling-updates.md. Older charts own the
                                 # namespace; the presync hook keeps it on upgrade
@@ -174,7 +174,7 @@ versions:
   # keep this in step with the chart release there.
   console: "0.2.2"              # the first with a linux/arm64 image
   # swissd, the model deployment backend behind the portal. Same deal.
-  swiss: "0.7.4"
+  swiss: "0.7.5"
   # The in-cluster catalog and engine chart repository swissd deploys from
   # where GitHub cannot be reached (enabled.catalogMirror).
   catalogMirror: "0.2.0"
