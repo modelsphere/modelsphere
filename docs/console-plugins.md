@@ -45,8 +45,9 @@ modelStore:
     - /mnt/disk0/models
   agent:
     nodeSelector: {}
-    tolerations:          # the agent runs where models run; by default it
-      - operator: Exists  # tolerates every taint, GPU nodes included
+    tolerations:          # the agent runs where models run: the GPU taints
+      - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+      - { key: huawei.com/Ascend910, operator: Exists, effect: NoSchedule }
 ```
 
 `modelDirs` should be the directory of `swiss.modelPathTemplate`, so that

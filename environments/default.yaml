@@ -600,12 +600,14 @@ modelStore:
   # Where weights live on the nodes; the directory of swiss.modelPathTemplate.
   modelDirs:
     - /mnt/disk0/models
-  # The agent runs where models run, so by default it tolerates every taint
-  # (GPU nodes are usually tainted). Narrow both per cluster if needed.
+  # The agent runs where models run: the GPU taints this stack puts on its
+  # nodes (docs/deploy-a-model.md, docs/add-ascend-node.md). A cluster with
+  # other taints on its model nodes adds them here.
   agent:
     nodeSelector: {}
     tolerations:
-      - operator: Exists
+      - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+      - { key: huawei.com/Ascend910, operator: Exists, effect: NoSchedule }
 
 # Cluster label put in front of every alert message by alert-webhook.
 # Required when enabled.alertWebhook is true; each environment sets its own.
