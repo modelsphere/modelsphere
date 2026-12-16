@@ -588,18 +588,21 @@ swiss:
   #   siteName           the profile's name, shown in the console
   #   modelNamespace     where a model release lands unless a deploy says;
   #                      granted under rbacScope namespaced like models[]'s
-  #   modelPathTemplate  model.localPath from the catalog's source.hf; {{name}},
-  #                      {{org}}, {{hf}} and {{model}} expand
+  #   modelPathTemplate  model.localPath from the catalog's source.hf; {{hf}}
+  #                      (org/name), {{org}}, {{name}} and {{model}} expand.
+  #                      Also where model-store looks (modelStore.modelDirs).
   # siteName: this-cluster
   # modelNamespace: llm-demo
-  # modelPathTemplate: /mnt/disk0/models/{{name}}
+  modelPathTemplate: /mnt/disk0/models/{{name}}
 
 # Console's model-store plugin (enabled.modelStore): an agent on each node that reports which model weights are on
 # disk, and downloads new ones (the Model Files pages).
 modelStore:
-  # Where weights live on the nodes; the directory of swiss.modelPathTemplate.
-  modelDirs:
-    - /mnt/disk0/models
+  # Where the agent looks for weights on the nodes, and where downloads land.
+  # Empty follows swiss.modelPathTemplate: its directory before the first
+  # placeholder (/mnt/disk0/models), scanned as deep as the template goes.
+  # Set it only to scan several directories.
+  modelDirs: []
   # The agent runs where models run: the GPU taints this stack puts on its
   # nodes (docs/deploy-a-model.md, docs/add-ascend-node.md). A cluster with
   # other taints on its model nodes adds them here.

@@ -1006,7 +1006,7 @@ releases:
       "registry:"
       (printf "  mirror: %s" (ternary (.Values.registry | quote) "\"\"" $rewrite))
       "model:"
-      (printf "  pathTemplate: %s" (dig "swiss" "modelPathTemplate" "/mnt/disk0/models/{{name}}" .Values | quote))
+      (printf "  pathTemplate: %s" (required "swiss.modelPathTemplate is required" (dig "swiss" "modelPathTemplate" "" .Values) | quote))
       "extra:"
       "  hangWatcher:"
       "    image:"

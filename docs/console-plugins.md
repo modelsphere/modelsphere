@@ -41,8 +41,7 @@ skipped. Model Files needs only Console.
 
 ```yaml
 modelStore:
-  modelDirs:              # where weights live on the nodes
-    - /mnt/disk0/models
+  modelDirs: []           # empty: the directory of swiss.modelPathTemplate
   agent:
     nodeSelector: {}
     tolerations:          # the agent runs where models run: the GPU taints
@@ -50,9 +49,21 @@ modelStore:
       - { key: huawei.com/Ascend910, operator: Exists, effect: NoSchedule }
 ```
 
-`modelDirs` should be the directory of `swiss.modelPathTemplate`, so that
-Model Files shows the weights swissd deploys from. With
-`enabled.catalogMirror`, the agent reads the catalog from catalog-mirror
+Left empty, `modelDirs` follows `swiss.modelPathTemplate`, where swissd puts
+a model's weights: the directory before its first placeholder
+(`/mnt/disk0/models/{{name}}` gives `/mnt/disk0/models`), scanned as deep as
+the template goes (`{{hf}}` counts two levels, `{{org}}`, `{{name}}` and
+`{{model}}` one each). That way Model Files shows the weights swissd deploys
+from, and downloads land where swissd looks. Set `modelDirs` only to scan
+several directories.
+
+The helmfile writes `swiss.modelPathTemplate` into swissd's site profile only
+once (with `enabled.catalogMirror`, when there is no profile yet); swissd owns
+the profile after that. If the path template is changed in Console, change
+`swiss.modelPathTemplate` (or `modelDirs`) to match and apply the
+`model-store` release again.
+
+With `enabled.catalogMirror`, the agent reads the catalog from catalog-mirror
 rather than GitHub.
 
 Model Serving needs no settings: it reaches swissd and Console the same way
