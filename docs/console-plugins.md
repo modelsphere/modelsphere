@@ -51,7 +51,7 @@ modelStore:
 
 Left empty, `modelDirs` follows `swiss.modelPathTemplate`, where swissd puts
 a model's weights: the directory before its first placeholder
-(`/mnt/disk0/models/{{name}}` gives `/mnt/disk0/models`), scanned as deep as
+(`/mnt/disk0/models/{{org}}/{{name}}` gives `/mnt/disk0/models`), scanned as deep as
 the template goes (`{{hf}}` counts two levels, `{{org}}`, `{{name}}` and
 `{{model}}` one each). That way Model Files shows the weights swissd deploys
 from, and downloads land where swissd looks. Set `modelDirs` only to scan

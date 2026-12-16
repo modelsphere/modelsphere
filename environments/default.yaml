@@ -593,7 +593,8 @@ swiss:
   #                      Also where model-store looks (modelStore.modelDirs).
   # siteName: this-cluster
   # modelNamespace: llm-demo
-  modelPathTemplate: /mnt/disk0/models/{{name}}
+  # <org>/<name>, the layout the rest of this repo uses (docs/install.md).
+  modelPathTemplate: /mnt/disk0/models/{{org}}/{{name}}
 
 # Console's model-store plugin (enabled.modelStore): an agent on each node that reports which model weights are on
 # disk, and downloads new ones (the Model Files pages).
