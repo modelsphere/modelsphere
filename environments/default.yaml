@@ -176,7 +176,7 @@ versions:
   # Console's new CRDs applied first (console/console-crds-check.sh says how).
   console: "0.3.2"
   consoleInferenceFleets: "0.3.4" # chart console-inference-fleets (fleetd)
-  modelStore: "0.3.0"             # chart model-store
+  modelStore: "0.3.1"             # chart model-store
   # swissd, the model deployment backend behind the portal. Same deal.
   swiss: "0.7.4"
   # The in-cluster catalog and engine chart repository swissd deploys from
