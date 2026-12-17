@@ -87,9 +87,20 @@ spec:
   #   work_mem 8MB              per sort/hash node; 80 busy pooled backends x a few nodes stays well under the limit
   #   maintenance_work_mem 512MB vacuum / index builds, a few at a time
   # Worst case 4 GB + ~1.5 GB backends + work_mem/maintenance peaks is ~7 GB,
-  # inside the 16Gi limit with room for page cache. Requests (2 CPU / 8Gi per
-  # instance, x3 instances) must fit on three nodes; scale them down for a
-  # small test cluster, and shared_buffers with them.
+  # inside the 16Gi limit with room for page cache.
+  #
+  # Memory requests == limits, which is CloudNativePG's guidance: under node
+  # memory pressure the kubelet ranks pods by how far their usage exceeds their
+  # request, so an instance that had grown past a smaller request would be
+  # evicted before pods that stay inside theirs -- and the primary, holding the
+  # buffers and the backends, is the one that grows. Equal values take it out of
+  # that ranking. CPU stays burstable: being throttled only makes queries slow.
+  #
+  # 16Gi per instance, one instance per node, must fit on all three nodes.
+  # **Check `kubectl describe nodes` before applying to an existing cluster**:
+  # if a node cannot fit it, the first rolled replica stays Pending and the
+  # cluster runs an instance short until that is fixed. Scale this down for a
+  # small test cluster, and shared_buffers (~25% of the limit) with it.
   #
   # Changing max_connections or shared_buffers, or the resources, restarts
   # PostgreSQL: the operator rolls replicas
@@ -115,7 +126,7 @@ spec:
       maintenance_work_mem: 512MB
 
   resources:
-    requests: {cpu: "2", memory: 8Gi}
+    requests: {cpu: "2", memory: 16Gi}
     limits:   {cpu: "8", memory: 16Gi}
 
   # ── 备份:连续 WAL 归档 + 基础备份 → Ceph RGW ────────────────────────
