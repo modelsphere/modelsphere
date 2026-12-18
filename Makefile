@@ -1,5 +1,5 @@
 .PHONY: help setup-k8s-online setup-k8s-offline setup-disk setup-mirror setup-offline-node audit-gpu gpu-prep setup-all \
-        helm-deps helm-bootstrap helm-diff helm-apply helm-template helm-list helm-status \
+        helm-deps helm-bootstrap helm-crds helm-diff helm-apply helm-template helm-list helm-status \
         helm-apply-infra helm-apply-product helm-destroy-product \
         offline-bundle offline-load setup-test-e2e-kind test-e2e-kind cleanup-test-e2e-kind \
 
@@ -59,7 +59,9 @@ help:
 	@echo ""
 	@echo "Cluster add-ons (helmfile, see docs/helmfile-deploy.md):"
 	@echo "  make helm-deps          - Install the helm plugins helmfile needs (once per machine)"
-	@echo "  make helm-bootstrap     - Gateway API CRDs + PriorityClasses (kubectl, run before helm-apply)"
+	@echo "  make helm-bootstrap ENV=<env> - Gateway API CRDs + PriorityClasses + chart CRDs (before helm-apply)"
+	@echo "  make helm-crds          - Apply every enabled chart's crds/ (part of helm-bootstrap). Overwrites"
+	@echo "                            them with the pinned version, newer or not; CRD_RELEASES=<words> narrows it"
 	@echo "  make helm-diff          - Show what helm-apply would change"
 	@echo "  make helm-apply         - Converge the cluster onto helmfile.yaml.gotmpl"
 	@echo "  make helm-template      - Render every chart locally, no cluster needed"
@@ -180,20 +182,66 @@ helm-deps:
 #     itself when cilium.gatewayAPI is on (off by default).
 #   - PriorityClasses: a pod naming one that does not exist is rejected at
 #     admission, so these go in before anything that references them.
+# ⚠️ Takes ENV, unlike before: helm-crds resolves charts through helmfile, so
+# the environment decides which releases are installed, which versions they
+# pin, and whether the charts come from chartsDir. `make helm-bootstrap`
+# without ENV uses `default`, whose chartsDir is the offline bundle's.
 helm-bootstrap:
 	kubectl apply -f gateway-api/standard-install.yaml
 	kubectl apply -f scheduler/priority-classes.yaml
+	@$(MAKE) --no-print-directory helm-crds ENV=$(ENV)
 
+# The CRDs the charts carry in crds/, applied before anything renders against
+# them or watches them. helm installs crds/ on the first install and never
+# again, so a chart that gained a CRD between two versions breaks on upgrade --
+# each in its own way, and none of them says "a CRD is missing":
+#
+#   console 0.3.x  its own ReverseProxy has no CRD, so the release cannot be
+#                  rendered at all and the run dies there
+#   autoconfig     ModelFleet and APIConsumer; its presync hook refuses the
+#                  upgrade and asks for them to be applied by hand
+#   lws 0.11.1     DisaggregatedSetRoleScaler; helm reports success and the
+#                  controller CrashLoopBackOffs on "timed out waiting for cache
+#                  to be synced", naming neither chart nor CRD
+#
+# lws is an upstream chart, so this is helm's behaviour rather than anything a
+# chart of ours does, and the only scope that holds is every release. A chart
+# without crds/ is a no-op, so being thorough costs a chart pull.
+#
+# It is a step of its own, and part of helm-bootstrap, because a presync hook is
+# too late: `helmfile apply` renders and diffs every release before it runs any
+# hook, so the console's render fails before its own hook can explain itself.
+#
+# Safe to repeat; applying a CRD that is already current changes nothing. Chart
+# references come from helmfile, so an offline install reads the same local .tgz
+# the releases do. CRD_RELEASES narrows it to charts matching those words.
+#
+# It applies with --force-conflicts: a CRD that something else upgraded past the
+# pinned chart (prometheus-operator's, NFD's) is rolled back to the pinned
+# version on every run. Use CRD_RELEASES to leave such a chart out.
+#
+# Only releases helmfile reports as installed: a disabled one is not going to
+# be applied, and its chart may not even be fetchable -- alert-webhook is in
+# the helmfile at a version the repo index does not carry.
+#
+# One chart that fails does not stop the rest, and the names are repeated at
+# the end: the first version of this stopped at kube-prometheus-stack, which
+# sorts before lws -- so the CRD that sent this hunting was the one it never
+# reached.
+helm-crds:
+	@sh script/helm-crds.sh $(HELMFILE_ARGS)
+
+# --skip-diff-on-install on both targets below: a diff renders each release
+# against the API as it is when the run starts, so a chart that references a CRD
+# another release in the same run creates cannot render -- and one such release
+# ends the whole run, so nothing is shown and nothing is applied. Skipping the
+# diff for releases that are NOT yet installed costs nothing (a new release's
+# diff is "all of it") and is what makes the first run on a fresh cluster work
+# with the same command as every later one. Releases already installed are still
+# diffed, which is the part anyone reading a diff is looking for.
 helm-diff:
-	helmfile $(HELMFILE_ARGS) diff
+	helmfile $(HELMFILE_ARGS) diff --skip-diff-on-install
 
-# --skip-diff-on-install always: helm-diff renders each release against the API
-# as it is when the run starts, so a chart that references a CRD another release
-# in the same run creates cannot render, and the apply stops before installing
-# anything. Skipping the diff for releases that are NOT yet installed costs
-# nothing -- a new release's diff is "all of it" -- and it is what makes the
-# first run on a fresh cluster work with the same command as every later one.
-# Releases already installed are still diffed.
 helm-apply:
 	helmfile $(HELMFILE_ARGS) apply --skip-diff-on-install
 
