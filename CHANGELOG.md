@@ -59,9 +59,9 @@ that need them.
   | catalog-mirror | – | 0.2.0 (off by default) |
 
   Every other component is unchanged.
-- **BREAKING:** `swiss.modelPathTemplate` defaults to `/mnt/disk0/models/{{org}}/{{name}}`
+- `swiss.modelPathTemplate` defaults to `/mnt/disk0/models/{{org}}/{{name}}`
   (was `{{name}}`) and must be set (#106).
-- **BREAKING:** Higress is on by default and needs `registryMode: upstream`; an
+- Higress is on by default and needs `registryMode: upstream`; an
   offline environment must set `enabled.higress: false` or the render fails (#90).
 - **BREAKING:** console 0.3, autoconfig 0.5 and lws v0.11 add CRDs, so an upgrade
   needs `make helm-bootstrap ENV=<env>` first (#115, #119).
