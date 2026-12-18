@@ -71,6 +71,13 @@ the profile after that. If the path template is changed in Console, change
 `swiss.modelPathTemplate` (or `modelDirs`) to match and apply the
 `model-store` release again.
 
+`swiss.modelPathTemplate` is now required rather than falling back to
+`/mnt/disk0/models/{{name}}`: a wrong path here is a model pod stuck on a
+missing hostPath, which is worse than a render that stops and says so. Every
+environment in this repo layers `environments/default.yaml`, which sets it, so
+nothing needs changing — an environment assembled without that file has to set
+it itself.
+
 With `enabled.catalogMirror`, the agent reads the catalog from catalog-mirror
 rather than GitHub.
 

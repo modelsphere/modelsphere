@@ -17,7 +17,9 @@ server:
        swiss.modelPathTemplate before its first placeholder, so Model Files sees
        the weights swissd deploys from and downloads land where swissd looks.
        The depths cover the template below that directory: {{hf}} is org/name,
-       two levels; {{org}}, {{name}} and {{model}} one each.
+       two levels; {{org}}, {{name}} and {{model}} one each; and any fixed
+       segment after the last placeholder counts as a level of its own, so
+       .../{{org}}/{{name}}/weights reaches 2..3.
 
        Both ends move, because the chart defaults to 2..2 for <org>/<name>: a
        flat template puts the weights one level down, and with minDepth left at
