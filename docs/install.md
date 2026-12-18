@@ -266,7 +266,11 @@ ENV=<env>` (or `make helm-crds ENV=<env>`) first: helm installs a chart's `crds/
 only on the first install, so a chart that gained a CRD since the installed
 version cannot even be rendered, and one such release ends the whole run. Pass
 the same ENV you will apply with -- the environment decides which releases are
-installed and which versions they pin.
+installed and which versions they pin. It overwrites the CRDs of every enabled
+chart with the version that chart pins, newer or not: a CRD upgraded by hand or
+by another installer (prometheus-operator's, NFD's) is rolled back to the
+pinned one on every run. `CRD_RELEASES=<words>` limits it to charts whose
+reference contains those words.
 
 A release this run will **install** does not appear in the diff at all: both
 `helm-diff` and `helm-apply` pass `--skip-diff-on-install`, without which a

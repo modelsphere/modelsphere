@@ -7,13 +7,6 @@
 # CRD_RELEASES in the environment narrows it to charts matching those words.
 set -eu
 
-# `helm pull repo/chart` resolves the alias against the user's helm
-# configuration, and nothing up to this point registers one: `helmfile list`
-# does not, and helmfile only adds the repositories when it applies -- which is
-# after this. Without this line the first run on a new machine reports
-# "repo modelsphere not found" for every chart.
-helmfile "$@" repos >/dev/null
-
 # No `2>/dev/null` and no unchecked pipeline: a failure to enumerate has to be
 # loud. The first version of this swallowed helmfile's stderr and let a broken
 # environment through as "nothing to do", which is the very shape of failure
@@ -43,6 +36,28 @@ if [ ! -s "$charts" ]; then
   exit 1
 fi
 
+# `helm pull repo/chart` resolves the alias against the user's helm
+# configuration, and nothing up to this point registers one: `helmfile list`
+# does not, and helmfile only adds the repositories when it applies -- which is
+# after this. Without it the first run on a new machine reports "repo
+# modelsphere not found" for every chart.
+#
+# Only when some chart actually is a repo/chart alias, though. An offline
+# environment still declares the modelsphere repository (chartRepo, for charts
+# missing from chartsDir), and `helm repo add` fetches its index -- which an
+# air-gapped machine cannot, and would fail the bootstrap for charts that are
+# all local .tgz files anyway.
+needs_repos=0
+while read -r ref ver; do
+  case "$ref" in
+    oci://*) ;;
+    *) [ -e "$ref" ] || needs_repos=1 ;;
+  esac
+done < "$charts"
+if [ "$needs_repos" = 1 ]; then
+  helmfile "$@" repos >/dev/null
+fi
+
 : > "$status"
 while read -r ref ver; do
   [ -n "$ref" ] || continue
@@ -57,7 +72,10 @@ while read -r ref ver; do
   # most carry no CRDs at all (alert-webhook sits in the helmfile at a version
   # the repo index does not carry) -- so that is a warning, and failing to apply
   # a CRD that was read is not.
-  if sh script/apply-crds.sh "$ref" "$ver"; then :
+  # </dev/null: the loop reads the chart list from stdin, and anything below
+  # that reads it -- a credential prompt from an OCI registry -- would eat the
+  # rest of the list without a word.
+  if sh script/apply-crds.sh "$ref" "$ver" </dev/null; then :
   elif [ $? = 2 ]; then echo "unfetched $ref" >> "$status"
   else echo "failed $ref" >> "$status"
   fi
