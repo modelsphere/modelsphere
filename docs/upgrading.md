@@ -61,7 +61,7 @@ Applications move to it by changing their connection host to `cnpg-pooler-rw`.
 
 Model releases are applied only when `MODELS=<file>` is passed, so `make helm-apply
 ENV=<env>` leaves running models on the engine chart they were installed with.
-The new engine charts (sglang 1.0.0, vllm 0.9.12) take effect when a model is
+The new engine charts (sglang 1.0.1, vllm 0.9.13) take effect when a model is
 redeployed.
 
 ### 6. Check

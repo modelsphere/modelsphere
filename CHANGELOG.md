@@ -79,15 +79,18 @@ New in the components, by the version this release installs:
   oldest data when the disk is too full, and records the model the client asked
   for (`req_model`); the exporter adds generation-only metrics, replica gauges by
   PD role and a count of responses that end without a finish reason.
-- **sglang chart 1.0.0** (from 0.8.2) and **vllm chart 0.9.12** (from 0.6.2):
+- **sglang chart 1.0.1** (from 0.8.2) and **vllm chart 0.9.13** (from 0.6.2):
   `model.gpuResource` for accelerators other than NVIDIA; data-parallel multi-node
   serving (`lws.mode: dp`); local and storage-backed KV cache offload; a host-level
   compile cache for vLLM; support for SGLang 1.0.
 - Carried by the engine charts:
-  - **hang-watcher 0.1.27** (from 0.1.22): `GET /engine`, reporting which engine
-    instance is running and since when; a warm-up grace period after readiness
-    (`warmup_sec`); fewer false hang verdicts on vLLM prefill and long sglang
-    requests, with defaults retuned from measurements.
+  - **hang-watcher** (from 0.1.22; 0.1.29 in the sglang chart, 0.1.27 in the vllm
+    chart): `GET /engine`, reporting which engine instance is running and since
+    when; a warm-up grace period after readiness (`warmup_sec`); fewer false hang
+    verdicts on vLLM prefill and long sglang requests, with defaults retuned from
+    measurements. In the sglang chart, an engine unreachable for longer than
+    `hangWatcher.config.goneSec` (default 1800 s) counts as gone rather than hung,
+    so a long model load is no longer killed in a loop.
   - **continuation_gateway 0.2.8**, new as an opt-in subchart of the engine
     charts (`continuationGateway.enabled`, off by default): it resumes a
     streamed completion once if the engine stalls or drops mid-stream. Its
@@ -117,9 +120,9 @@ New in the components, by the version this release installs:
   | llm-slo-api | 0.2.0 | 0.3.0 |
   | lws | v0.9.0 | v0.11.1 |
   | openresty | 0.1.20 | 0.1.28 |
-  | sglang chart | 0.8.2 | 1.0.0 |
+  | sglang chart | 0.8.2 | 1.0.1 |
   | swiss | 0.6.3 | 0.7.5 |
-  | vllm chart | 0.6.2 | 0.9.12 |
+  | vllm chart | 0.6.2 | 0.9.13 |
   | console-inference-fleets | – | 0.3.5 |
   | model-store | – | 0.3.1 |
   | higress-core | – | 2.2.6 |
