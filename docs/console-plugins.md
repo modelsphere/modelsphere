@@ -57,6 +57,14 @@ the template goes (`{{hf}}` counts two levels, `{{org}}`, `{{name}}` and
 from, and downloads land where swissd looks. Set `modelDirs` only to scan
 several directories.
 
+That depth sets both `minDepth` and `maxDepth` on the chart, which defaults to
+`2..2` for an `<org>/<name>` layout. A flat template keeps its weights one
+level down, so the range becomes `1..2` — never narrower than the chart's
+default, so a directory holding both layouts stays covered. Leaving `minDepth`
+at 2 under a flat template is how Model Files ends up empty with the weights
+plainly on disk, and with them the `model.modelsphere.dev/<key>=ready` node
+labels that Model Serving places members by.
+
 The helmfile writes `swiss.modelPathTemplate` into swissd's site profile only
 once (with `enabled.catalogMirror`, when there is no profile yet); swissd owns
 the profile after that. If the path template is changed in Console, change

@@ -601,8 +601,9 @@ swiss:
 modelStore:
   # Where the agent looks for weights on the nodes, and where downloads land.
   # Empty follows swiss.modelPathTemplate: its directory before the first
-  # placeholder (/mnt/disk0/models), scanned as deep as the template goes.
-  # Set it only to scan several directories.
+  # placeholder (/mnt/disk0/models), scanned as deep as the template goes --
+  # both ends of it, so a flat template scans one level down too instead of
+  # looking straight past the weights. Set it only to scan several directories.
   modelDirs: []
   # The agent runs where models run: the GPU taints this stack puts on its
   # nodes (docs/deploy-a-model.md, docs/add-ascend-node.md). A cluster with
