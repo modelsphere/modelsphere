@@ -53,6 +53,9 @@ current one is in [`VERSION`](VERSION).
    section for this version.
 2. After it merges, tag the merge commit and push the tag:
    `git tag vX.Y.Z <commit> && git push origin vX.Y.Z`.
+   A prerelease (`vX.Y.Z-rc1`) works the same way: `VERSION` and the
+   changelog heading carry the full `X.Y.Z-rc1`, and the release is marked as a
+   prerelease.
 3. The `release` workflow publishes the GitHub release with that version's
    changelog section as its notes. It refuses a tag that `VERSION` or
    `CHANGELOG.md` does not carry; `sh script/release_notes.sh vX.Y.Z VERSION

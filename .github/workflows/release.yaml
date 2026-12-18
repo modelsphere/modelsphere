@@ -26,8 +26,11 @@ jobs:
       REPO: ${{ github.repository }}
     steps:
       - name: Publish the release
+        shell: bash
         run: |
-          set -eu
+          # pipefail: a failed download should fail as itself, not as tar's
+          # complaint about empty input.
+          set -euo pipefail
           # The tagged tree through the API, with the job's token: works the
           # same if the repository is ever private.
           mkdir src
