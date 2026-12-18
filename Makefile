@@ -61,7 +61,7 @@ help:
 	@echo "  make helm-deps          - Install the helm plugins helmfile needs (once per machine)"
 	@echo "  make helm-bootstrap ENV=<env> - Gateway API CRDs + PriorityClasses + chart CRDs (before helm-apply)"
 	@echo "  make helm-crds          - Apply every enabled chart's crds/ (part of helm-bootstrap). Overwrites"
-	@echo "                            them with the pinned version, newer or not; CRD_RELEASES=<words> narrows it"
+	@echo "                            them with the pinned version, newer or not; CRD_RELEASES=<words> keeps charts whose reference contains one"
 	@echo "  make helm-diff          - Show what helm-apply would change"
 	@echo "  make helm-apply         - Converge the cluster onto helmfile.yaml.gotmpl"
 	@echo "  make helm-template      - Render every chart locally, no cluster needed"

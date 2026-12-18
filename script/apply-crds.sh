@@ -40,6 +40,7 @@ esac
 # applied here, where helm would have skipped them. Harmless -- a CRD with no
 # objects does nothing -- but it does add CRDs nobody asked for.
 found=0
+bad=0
 for c in $(find "$d" -type d -name crds | sort); do
   for f in "$c"/*.yaml "$c"/*.yml "$c"/*.json; do
     [ -f "$f" ] || continue
@@ -49,9 +50,17 @@ for c in $(find "$d" -type d -name crds | sort); do
     # (prometheus) do not fit in the last-applied annotation at all. It does
     # move field ownership to kubectl -- harmless, since helm never updates
     # crds/ after the install, but it is why managedFields say kubectl later.
-    kubectl apply --server-side --force-conflicts -f "$f"
-    found=$((found + 1))
+    # Counted rather than left to set -e, so a CRD the API rejects does not
+    # stop the chart's remaining ones from being tried -- the same promise
+    # helm-crds.sh makes across charts.
+    if kubectl apply --server-side --force-conflicts -f "$f"; then
+      found=$((found + 1))
+    else
+      echo "apply-crds: $ref: could not apply $(basename "$f")" >&2
+      bad=$((bad + 1))
+    fi
   done
 done
 
+[ "$bad" -eq 0 ] || exit 1
 [ "$found" -gt 0 ] || echo "apply-crds: $ref carries no CRDs, nothing to do"

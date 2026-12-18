@@ -18,8 +18,9 @@ fi
 
 charts=$(mktemp)
 parsed=$(mktemp)
+filtered=$(mktemp)
 status=$(mktemp)
-clean() { rm -f "$charts" "$parsed" "$status"; }
+clean() { rm -f "$charts" "$parsed" "$filtered" "$status"; }
 trap clean EXIT
 
 if ! command -v python3 >/dev/null 2>&1; then
@@ -39,6 +40,26 @@ for r in json.load(sys.stdin):
   exit 1
 fi
 sort -u "$parsed" > "$charts"
+
+# CRD_RELEASES narrows the list here, once, so everything after -- the
+# duplicate warning, whether repositories are needed, the applies -- sees the
+# same charts. set -f: the words are split but must not be globbed, or `kube*`
+# would match files in the current directory before it reached the case.
+if [ -n "${CRD_RELEASES:-}" ]; then
+  : > "$filtered"
+  while read -r ref ver; do
+    hit=0
+    set -f
+    for n in $CRD_RELEASES; do case "$ref" in *"$n"*) hit=1 ;; esac; done
+    set +f
+    [ "$hit" = 0 ] || echo "$ref $ver" >> "$filtered"
+  done < "$charts"
+  cp "$filtered" "$charts"
+  if [ ! -s "$charts" ]; then
+    echo "helm-crds: CRD_RELEASES='$CRD_RELEASES' matches no installed chart" >&2
+    exit 1
+  fi
+fi
 
 # 2. One chart at two versions: both are applied, in sort order, so whichever
 # sorts last decides the CRD. Nothing in this repo does that today; say so if
@@ -78,11 +99,6 @@ fi
 : > "$status"
 while read -r ref ver; do
   [ -n "$ref" ] || continue
-  if [ -n "${CRD_RELEASES:-}" ]; then
-    hit=0
-    for n in $CRD_RELEASES; do case "$ref" in *"$n"*) hit=1 ;; esac; done
-    [ "$hit" = 1 ] || continue
-  fi
   echo "helm-crds: $ref $ver"
   # 2 = the chart could not be fetched, 1 = a CRD could not be applied.
   # A chart this repo cannot fetch is usually one it also cannot install, and
