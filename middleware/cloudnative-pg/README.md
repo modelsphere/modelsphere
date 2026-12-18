@@ -56,6 +56,10 @@ make pooler                       # 4. PgBouncer in front of the primary (see be
 make backup-now                   # 5. take a base backup right away (do not skip; see below)
 ```
 
+Steps 4 and 5 are independent of each other: `make pooler` only applies the `Pooler`, so there is
+no reason to wait for the PgBouncer pods to be Ready before taking the base backup. Take the
+backup first if the pods are slow to start.
+
 **Step 5 cannot be skipped**: the first automatic base backup only happens at 03:00 that day,
 and until then there is nothing but continuous WAL archiving — and **WAL without a base backup
 is orphaned**. PITR needs "one base backup plus the WAL replayed from it"; without the former
@@ -193,9 +197,9 @@ several idle connections each). PgBouncer folds those onto at most
 PostgreSQL; adding or resizing the Pooler does not.
 
 A workload that opens one connection per operation and keeps none idle gains nothing from it,
-but loses nothing either: going through PgBouncer in transaction mode costs one extra hop.
-`cnpg-rw` stays available for anything that needs a session to itself (see the session-state
-caveat below).
+but loses nothing either, **as long as it keeps no session state** -- the list of what that means
+is below, and it has to be checked per workload before pointing one at the Pooler. `cnpg-rw`
+stays available for anything that does.
 
 ```bash
 make pooler-dry   # server-side dry-run
