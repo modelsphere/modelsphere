@@ -18,7 +18,7 @@ In `environments/default.yaml`:
 ```yaml
 versions:
   console: "0.3.3"
-  consoleInferenceFleets: "0.3.4"
+  consoleInferenceFleets: "0.3.5"
   modelStore: "0.3.1"
 
 enabled:
@@ -27,9 +27,10 @@ enabled:
   modelStore: true
 ```
 
-The three versions move together. Images follow `registry` like every other
-image of ours, and their tags follow each chart's appVersion, so an upgrade is
-the version line.
+All three stay on the 0.3.x line, but their patch versions are independent and
+move as each chart is released. Images follow `registry` like every other image
+of ours, and their tags follow each chart's appVersion, so an upgrade is the
+version line.
 
 Model Serving is installed only when `enabled.autoconfig` and `enabled.higress`
 are on too: fleetd creates ModelFleets, autoconfig publishes them on Higress.
@@ -100,6 +101,26 @@ kubectl apply --server-side -f "$d/console/crds/"
 
 Without them the console upgrade fails, and the plugins' registration objects
 would be skipped without an error, so the pages would never appear.
+
+## Upgrading Model Serving to 0.3.5
+
+0.3.5 restores Fleet deletion against Swiss 0.7.5, which reports neither a
+manifest and hook summary nor a Helm release UID. Two things to know before
+rolling it out:
+
+- Deletion tasks that already reached `blocked` are not retried by the upgrade.
+  Each needs an explicit "continue deletion", which re-runs preflight rather
+  than skipping verification.
+- With Swiss 0.7.5 the storage check is inactive, not merely narrower: deletion
+  accepts an absent summary, and the per-object check that remains cannot see
+  storage, because Swiss reports only `ModelRoute`, `LLMScaler`,
+  `LLMSLORequirement` and `JobSLORequirement`. A member release is therefore
+  uninstalled without being inspected for a `PersistentVolume`,
+  `PersistentVolumeClaim` or `Namespace`. This is not a regression — under
+  0.3.4 the check never passed with Swiss 0.7.5, so it protected nothing and
+  only blocked every deletion — and it re-arms on its own once Swiss reports a
+  summary ([swiss#78](https://github.com/modelsphere/swiss/issues/78)). Until
+  then, keep storage that must outlive a member outside the member's release.
 
 ## Checking it
 
