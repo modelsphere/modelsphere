@@ -204,13 +204,14 @@ helm-bootstrap:
 # CRDs on their own terms.
 #
 # A chart of ours that gains a CRD goes in this list, next to its check hook.
+# (`- chart:` with the dash: helmfile build repeats a bare `chart:` under labels.)
 CRD_RELEASES ?= console autoconfig
 
 helm-crds:
 	@for r in $(CRD_RELEASES); do \
 	  b=$$(helmfile $(HELMFILE_ARGS) -l name=$$r build 2>/dev/null); \
-	  ref=$$(printf '%s\n' "$$b" | awk '/^ *chart: /{print $$2; exit}'); \
-	  ver=$$(printf '%s\n' "$$b" | awk '/^ *version: /{gsub(/"/, "", $$2); print $$2; exit}'); \
+	  ref=$$(printf '%s\n' "$$b" | awk '/^ *- chart: /{print $$3; exit}'); \
+	  ver=$$(printf '%s\n' "$$b" | awk '/^ *- chart: /{f=1} f&&/^ *version: /{gsub(/"/, "", $$2); print $$2; exit}'); \
 	  if [ -z "$$ref" ]; then echo "helm-crds: $$r is not in this environment, skipping"; \
 	  else echo "helm-crds: $$r ($$ref)"; sh script/apply-crds.sh "$$ref" "$$ver"; fi; \
 	done
