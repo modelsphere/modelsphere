@@ -157,9 +157,16 @@ versions:
   # governs that the way it does for everything else. The bundle pulls both, in
   # case a site declares a model after the bundle is built -- which it will,
   # since that is the point of building one bundle for any cluster.
-  sglang: "1.0.0"               # the first that starts SGLang 1.0 images: it no
-                                # longer sets SGL_FORCE_SHUTDOWN, which 1.0 refuses
-  vllm: "0.9.12"
+  # 1.0.0 was the first that starts SGLang 1.0 images: it no longer sets
+  # SGL_FORCE_SHUTDOWN, which 1.0 refuses. 1.0.1 adds hangWatcher.config.goneSec
+  # and pins the sidecar at 0.1.29, which also fixes the linux/arm64 image.
+  # Upgrading a release that sets stallSec >= 1800 needs goneSec set first, or
+  # it no longer renders -- docs/deploy-a-model.md says why and what to set.
+  sglang: "1.0.1"
+  # 0.9.13 only moves its continuation-gateway subchart to 0.1.5 (gateway image
+  # 0.2.8). That gateway is off unless a release opts in, so for most releases
+  # this changes nothing rendered.
+  vllm: "0.9.13"
 
   llmOperator: "0.5.2"
   llmslo: "0.5.0"               # decision-gen 0.9.0. Apply its CRDs first, see
