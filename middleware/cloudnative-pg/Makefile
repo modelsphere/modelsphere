@@ -3,11 +3,13 @@
 #   setup         operator 本体(上游 OCI chart,同 observability/prom-stack 的做法)
 #   plugin        barman-cloud 备份插件(CNPG-I,依赖集群里已有的 cert-manager 签发 mTLS 证书)
 #   cluster       数据库实例本身(我们自己的 manifest,在 cluster/)
+#   pooler        PgBouncer(pooler/,**默认装**:应用 chart 的默认连接地址指向它,
+#                 装了才不用每个集群先确认一遍。空载时零后端连接,代价是两个小 pod)
 #
-# 分开的理由:operator 升级、插件升级、数据库变更(实例数/资源/备份策略)是三件
-# 互不相干的事。塞进一个 helm release 会导致改一行资源就顺带滚 operator。
+# 分开的理由:operator 升级、插件升级、数据库变更(实例数/资源/备份策略)、连接池
+# 是四件互不相干的事。塞进一个 helm release 会导致改一行资源就顺带滚 operator。
 #
-# 首次安装顺序: setup → plugin → app-secret → cluster
+# 首次安装顺序: setup → plugin → app-secret → cluster → pooler
 
 VERSION        ?= 0.29.0     # operator chart(appVersion 1.30.0)
 # When bumping VERSION: also bump the digest-pinned PgBouncer image in pooler/pooler.yaml
@@ -96,6 +98,8 @@ cluster:
 pooler-dry:
 	kubectl apply -n ${DB_NS} -f ./pooler/ --dry-run=server
 
+# 默认安装的一部分(见文件头的安装顺序)。必须在 cluster 之后:Pooler 引用的是
+# 已存在的 Cluster,operator 还要在主库上建鉴权角色和查询函数。
 pooler:
 	kubectl apply -n ${DB_NS} -f ./pooler/
 
