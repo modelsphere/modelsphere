@@ -214,18 +214,26 @@ helm-bootstrap:
 # Only releases helmfile reports as installed: a disabled one is not going to
 # be applied, and its chart may not even be fetchable -- alert-webhook is in
 # the helmfile at a version the repo index does not carry.
+#
+# One chart that fails does not stop the rest, and the names are repeated at
+# the end: the first version of this stopped at kube-prometheus-stack, which
+# sorts before lws -- so the CRD that sent this hunting was the one it never
+# reached.
 helm-crds:
-	@helmfile $(HELMFILE_ARGS) list --output json 2>/dev/null \
+	@failed=""; \
+	helmfile $(HELMFILE_ARGS) list --output json 2>/dev/null \
 	| python3 -c 'import json,sys; [print(r["chart"], r["version"]) for r in json.load(sys.stdin) if r.get("installed")]' \
-	| sort -u \
-	| while read -r ref ver; do \
-	    if [ -n "$(CRD_RELEASES)" ]; then \
-	      hit=0; for n in $(CRD_RELEASES); do case "$$ref" in *"$$n"*) hit=1 ;; esac; done; \
-	      [ "$$hit" = 1 ] || continue; \
-	    fi; \
-	    echo "helm-crds: $$ref $$ver"; \
-	    sh script/apply-crds.sh "$$ref" "$$ver" || exit 1; \
-	  done
+	| sort -u > /tmp/.helm-crds.$$$$; \
+	while read -r ref ver; do \
+	  if [ -n "$(CRD_RELEASES)" ]; then \
+	    hit=0; for n in $(CRD_RELEASES); do case "$$ref" in *"$$n"*) hit=1 ;; esac; done; \
+	    [ "$$hit" = 1 ] || continue; \
+	  fi; \
+	  echo "helm-crds: $$ref $$ver"; \
+	  sh script/apply-crds.sh "$$ref" "$$ver" || failed="$$failed $$ref"; \
+	done < /tmp/.helm-crds.$$$$; \
+	rm -f /tmp/.helm-crds.$$$$; \
+	if [ -n "$$failed" ]; then echo "helm-crds: FAILED for:$$failed" >&2; exit 1; fi
 
 # --skip-diff-on-install on both targets below: a diff renders each release
 # against the API as it is when the run starts, so a chart that references a CRD
