@@ -11,8 +11,8 @@ The version of the tree is in [`VERSION`](VERSION); releases are tagged `vX.Y.Z`
 ## [0.2.0] - 2026-12-18
 
 Upgrading from 0.1.0 needs a few steps before `make helm-apply`; see
-[docs/upgrading.md](https://github.com/modelsphere/modelsphere/blob/v0.2.0/docs/upgrading.md). Changes marked **BREAKING** are the ones
-that need them.
+[docs/upgrading.md](https://github.com/modelsphere/modelsphere/blob/v0.2.0/docs/upgrading.md). **BREAKING** marks a change
+where skipping that step loses data or interrupts service.
 
 ### Added
 
