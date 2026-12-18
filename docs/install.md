@@ -27,7 +27,7 @@ components decide how many engine replicas each model runs.
 | A | 2. Node prep | `make setup-all` | the nodes already run a cluster, or another tool prepared them |
 | A | 3. GPU node prep | `make gpu-prep` | the driver and container toolkit are already installed |
 | B | 4. Create the cluster | `kubeadm init` / `join` | you already have a cluster |
-| C | 5. Cluster prerequisites | `make helm-bootstrap ENV=<env>` | never on an upgrade (it applies the charts' CRDs, which helm does not); on a first install, when you want no Gateway, no PriorityClass of yours, and `cilium.gatewayAPI` left off (the default) |
+| C | 5. Cluster prerequisites | `make helm-bootstrap ENV=<env>` | only on a first install with no Gateway, no PriorityClass of yours and `cilium.gatewayAPI` left off (the default). Required on every upgrade: it applies the charts' CRDs, which helm does not |
 | C | 6. Install the stack | `make helm-apply ENV=<env>` | never -- this is the step |
 | C | 7. Gateway objects | `kubectl apply -f gateway-api/openresty/` | the routing layer only serves traffic inside the cluster |
 | C | 8. Deploy a model | `helm install` | you are installing infrastructure now and models later |
@@ -278,7 +278,6 @@ A release this run will **install** does not appear in the diff at all: both
 single release that cannot be rendered against the current cluster ends the run
 and prints nothing. So the diff is the changes to what is already there; what is
 new, `make helm-list ENV=<env>` names.
-
 
 A cluster with its own CNI, its own GPU device plugin, its own scheduler and
 storage needs **only the inference modules** -- the routing layer, the autoscaler
