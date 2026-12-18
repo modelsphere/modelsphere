@@ -1001,7 +1001,37 @@ releases:
        pins for CART's ha and reload are an old autoconfig build, linux/amd64
        only, and belong at the autoconfig version the cluster runs anyway; under
        mirror `registry` is the public prefix, so these are public addresses. */}}
-{{- $swissProfile := list
+{{- /* The route block of the site profile, when this site has an entrypoint.
+       Publishing a route is what openresty is here for, so a site that installs it
+       starts with routing on rather than waiting for someone to find these keys.
+       The names are the chart's: fullnameOverride openresty, whose route ConfigMap
+       is openresty-conf, on the chart's one port.
+
+       Built here rather than inline below because that is one template action
+       spanning the whole profile, and an action cannot hold an if.
+
+       No auth by default. openresty authenticates only when it is given keys
+       (secret.create or existingSecret; with neither, the chart's default, it does
+       not authenticate), and even then its key file is `<key>:<owner>` per line
+       while swissd sends the secret value verbatim -- so one Secret cannot serve
+       both. A site with keys on points llmGateway.routeAuth at a bare-key Secret. */}}
+{{- $routeBlock := "" }}
+{{- if .Values.enabled.openresty }}
+{{-   $route := list
+        "route:"
+        "  enabled: true"
+        (printf "  nginxConfigMap: %s/openresty-conf" .Values.namespaces.llmRoute)
+        (printf "  nginxService: %s/openresty" .Values.namespaces.llmRoute)
+        "  nginxPort: 8080" }}
+{{-   with dig "llmGateway" "routeAuth" nil .Values }}
+{{-     $route = concat $route (list
+          "  auth:"
+          (printf "    secretRef: %s" (required "llmGateway.routeAuth.secretRef is required when routeAuth is set" .secretRef | quote))
+          (printf "    secretKey: %s" (.secretKey | default "apiKey" | quote))) }}
+{{-   end }}
+{{-   $routeBlock = printf "\n%s" (join "\n" $route) }}
+{{- end }}
+{{- $swissProfile := printf "%s%s" (list
       (printf "name: %s" (dig "swiss" "siteName" "this-cluster" .Values | quote))
       (printf "namespace: %s" (dig "swiss" "modelNamespace" "llm-demo" .Values | quote))
       "catalogs:"
@@ -1048,7 +1078,7 @@ releases:
       "    - vendor: amd"
       "      resource: amd.com/gpu"
       "      labelKey: amd.com/gpu.device-id"
-    | join "\n" }}
+    | join "\n") $routeBlock }}
   - name: swissd
     namespace: {{ .Values.namespaces.console }}
     chart: {{ template "chartref" (dict "local" $local "name" "swiss" "ver" .Values.versions.swiss "fallback" "modelsphere/swiss") }}

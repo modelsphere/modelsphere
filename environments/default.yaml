@@ -477,6 +477,25 @@ llmGateway:
   node: ""             # a `kubectl get nodes` name on this cluster
   hostPath: ""
   memoryLimit: 64Gi
+
+  # The key swissd sends when it calls openresty, for a site that turned
+  # authentication on (openresty.secret.create or .existingSecret; with neither,
+  # which is the default, openresty does not authenticate and this is not needed).
+  #
+  # It cannot be openresty's own key Secret: that file is `<key>:<owner>` per
+  # line, and swissd sends the value it reads verbatim, so the owner would travel
+  # with the key and the call would be refused. Point this at a Secret holding the
+  # bare key, which swissd reads from the namespace named here, or from its own
+  # when the name is bare.
+  #
+  # Keep that Secret in the console namespace or the entrypoint's: the console
+  # reads the gateway's key as well, and its Role covers only the namespaces the
+  # chart can see. A third namespace needs a grant of its own.
+  #
+  # routeAuth:
+  #   secretRef: console/swissd-route-key   # "namespace/name", or a bare name
+  #   secretKey: apiKey                     # the entry inside it; default apiKey
+
   # The exporter's; needs monitoring.coreos.com/v1. Empty follows
   # enabled.kubePrometheusStack, true/false decides, like autoconfig above.
   serviceMonitor: ""

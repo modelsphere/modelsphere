@@ -22,3 +22,19 @@ externalSwiss:
     key: proxyKey
   # swissd creates this the first time the site profile is saved from the web.
   profile: {{ .Values.namespaces.console }}/swissd-profile
+{{- if .Values.enabled.openresty }}
+playground:
+  gateway:
+    # The entrypoint Service. The console reads the rest (route ConfigMap, port,
+    # auth) from the site profile above, but naming the Service here is also what
+    # makes the chart grant the console a read-only Role in that namespace: the
+    # route ConfigMap the profile points at lives there, and the chart cannot
+    # learn its namespace from the profile while rendering. Without this the
+    # deploy page fails with "configmaps \"openresty-conf\" is forbidden".
+    #
+    # TODO(modelsphere/helm-charts#157): drop this once the chart derives the
+    # namespaces from the profile, or takes rbac.extraNamespaces. Until then the
+    # Service is stated twice, here and in the profile, and editing it in the
+    # profile alone moves the route without moving the grant.
+    service: {{ .Values.namespaces.llmRoute }}/openresty
+{{- end }}
