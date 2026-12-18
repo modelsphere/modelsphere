@@ -157,9 +157,20 @@ versions:
   # governs that the way it does for everything else. The bundle pulls both, in
   # case a site declares a model after the bundle is built -- which it will,
   # since that is the point of building one bundle for any cluster.
-  sglang: "1.0.0"               # the first that starts SGLang 1.0 images: it no
-                                # longer sets SGL_FORCE_SHUTDOWN, which 1.0 refuses
-  vllm: "0.9.12"
+  # 1.0.0 was the first that starts SGLang 1.0 images: it no longer sets
+  # SGL_FORCE_SHUTDOWN, which 1.0 refuses. 1.0.1 adds hangWatcher.config.goneSec
+  # (needs the sidecar at 0.1.29, which it pins): without it a hang has exactly
+  # one exit, a successful /metrics scrape, so during a long model load the
+  # sidecar keeps /healthz at 503 and the engine's own livenessProbe kills each
+  # replacement as its port opens. 0.1.29 also carries the linux/arm64 image fix,
+  # which matters on arm64 nodes. One upgrade note: a release that sets
+  # hangWatcher.config.stallSec >= 1800 and no goneSec rendered before that key
+  # existed and now fails to render -- set goneSec there first.
+  sglang: "1.0.1"
+  # 0.9.13 only moves its continuation-gateway subchart to 0.1.5 (gateway image
+  # 0.2.8). That gateway is off unless a release opts in, so for most releases
+  # this changes nothing rendered.
+  vllm: "0.9.13"
 
   llmOperator: "0.5.2"
   llmslo: "0.5.0"               # decision-gen 0.9.0. Apply its CRDs first, see
