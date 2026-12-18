@@ -32,23 +32,7 @@ in your environment file if you do not want them.
 | `cilium.clusterName` | cilium is installed from this repository | Keep the name the cluster was installed with: `kubectl -n kube-system get cm cilium-config -o jsonpath='{.data.cluster-name}'`. A different name leaves hubble's TLS certificates signed for the old one, and hubble-relay never becomes ready, which fails the apply ([#117](https://github.com/modelsphere/modelsphere/issues/117)). |
 | `swiss.rbacScope` | you relied on swissd's per-namespace Role | The default is now `cluster`; set `namespaced` to keep the old behaviour. |
 
-### 3. Keep swissd's data
-
-0.1.0 ran swissd on a 10Gi PVC (`swissd-data`); 0.2.0 turns persistence off, and
-helm deletes the claim on upgrade unless told otherwise. That is swissd's sqlite
-database: the audit log and the plan history. To keep it, either set
-`persistence.enabled: true` in `console/swiss-overrides.yaml.gotmpl` (it needs a
-default StorageClass, or `persistence.storageClass` / `persistence.existingClaim`),
-or keep the claim before upgrading:
-
-```bash
-kubectl -n <console namespace> annotate pvc swissd-data helm.sh/resource-policy=keep
-```
-
-The annotation only stops the deletion; swissd still starts on an emptyDir until
-persistence is turned back on. See [console.md](console.md).
-
-### 4. Apply the CRDs, then the stack
+### 3. Apply the CRDs, then the stack
 
 helm installs a chart's `crds/` only on the first install. console 0.3,
 autoconfig 0.5 and lws v0.11 add CRDs, so apply them first:
@@ -62,7 +46,7 @@ make helm-apply ENV=<env>
 Use the same `ENV` for all three. `helm-diff` does not show releases this run
 will install for the first time; `make helm-list ENV=<env>` names them.
 
-### 5. What restarts
+### 4. What restarts
 
 | Component | Why |
 |---|---|
@@ -73,14 +57,14 @@ will install for the first time; `make helm-list ENV=<env>` names them.
 The PgBouncer Pooler is a separate step too: `make pooler` in the same directory.
 Applications move to it by changing their connection host to `cnpg-pooler-rw`.
 
-### 6. Models are not upgraded
+### 5. Models are not upgraded
 
 Model releases are applied only when `MODELS=<file>` is passed, so `make helm-apply
 ENV=<env>` leaves running models on the engine chart they were installed with.
 The new engine charts (sglang 1.0.0, vllm 0.9.12) take effect when a model is
 redeployed.
 
-### 7. Check
+### 6. Check
 
 ```bash
 helm ls -A | awk 'NR>1 && $8!="deployed"'          # should print nothing

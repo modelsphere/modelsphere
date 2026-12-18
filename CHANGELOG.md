@@ -120,10 +120,9 @@ New in the components, by the version this release installs:
   offline environment must set `enabled.higress: false` or the render fails (#90).
 - **BREAKING:** console 0.3, autoconfig 0.5 and lws v0.11 add CRDs, so an upgrade
   needs `make helm-bootstrap ENV=<env>` first (#115, #119).
-- **BREAKING:** swissd runs without a PVC by default: its database (audit log and
-  plan history) sits on an emptyDir and is lost when the pod is replaced. 0.1.0
-  used the chart's default, a 10Gi PVC, and an upgrade that does not keep it lets
-  helm delete the claim. See [docs/upgrading.md](https://github.com/modelsphere/modelsphere/blob/v0.2.0/docs/upgrading.md).
+- swissd keeps its database (audit log and plan history) on an emptyDir by
+  default, so it is lost when the pod is replaced; set `persistence.enabled: true`
+  in `console/swiss-overrides.yaml.gotmpl` to keep it (#29).
 - `make helm-bootstrap` takes `ENV`, since it now resolves charts through helmfile (#119).
 - `make helm-diff` skips releases not yet installed, as `make helm-apply` does, so it
   runs on a cluster where a release needs a CRD another one creates (#114, #119).
