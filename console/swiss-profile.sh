@@ -34,9 +34,13 @@ if [ "$EXISTS" = true ]; then
   # Compared without quotes and indentation: a profile saved from the web is
   # re-serialised by swissd, which drops the quotes this hook wrote and omits
   # an empty mirror altogether -- neither is a difference.
+  #
+  # The route keys are in the list so that a site installed before routing was
+  # seeded is told its profile has no entrypoint, rather than left to find out
+  # from a deploy page that publishes nothing.
   norm() { sed -e 's/"//g' -e "s/'//g" -e 's/^ *//' -e 's/ *$//'; }
   HAVE=$(kubectl -n "$NS" get configmap "$CM" -o jsonpath='{.data.profile\.yaml}' | norm)
-  printf '%s\n' "$PROFILE" | grep -E 'chartRepo:|url:|mirror:|autoconfig-(hagate|reload)|repository:' | norm \
+  printf '%s\n' "$PROFILE" | grep -E 'chartRepo:|url:|mirror:|autoconfig-(hagate|reload)|repository:|nginxConfigMap:|nginxService:' | norm \
     | while IFS= read -r line; do
         case "$line" in *: ) continue ;; esac          # an empty value: nothing to compare
         printf '%s\n' "$HAVE" | grep -qxF -- "$line" \

@@ -488,9 +488,14 @@ llmGateway:
   # bare key, which swissd reads from the namespace named here, or from its own
   # when the name is bare.
   #
+  # Keep that Secret in the console namespace or the entrypoint's: the console
+  # reads the gateway's key as well, and its Role covers only the namespaces the
+  # chart can see. A third namespace needs a grant of its own.
+  #
   # routeAuth:
   #   secretRef: console/swissd-route-key   # "namespace/name", or a bare name
   #   secretKey: apiKey                     # the entry inside it; default apiKey
+
   # The exporter's; needs monitoring.coreos.com/v1. Empty follows
   # enabled.kubePrometheusStack, true/false decides, like autoconfig above.
   serviceMonitor: ""

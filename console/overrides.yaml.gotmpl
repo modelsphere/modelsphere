@@ -31,5 +31,10 @@ playground:
     # route ConfigMap the profile points at lives there, and the chart cannot
     # learn its namespace from the profile while rendering. Without this the
     # deploy page fails with "configmaps \"openresty-conf\" is forbidden".
+    #
+    # TODO(modelsphere/helm-charts#157): drop this once the chart derives the
+    # namespaces from the profile, or takes rbac.extraNamespaces. Until then the
+    # Service is stated twice, here and in the profile, and editing it in the
+    # profile alone moves the route without moving the grant.
     service: {{ .Values.namespaces.llmRoute }}/openresty
 {{- end }}
