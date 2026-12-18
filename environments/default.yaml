@@ -277,6 +277,7 @@ enabled:
   kubePrometheusStack: true
   llmAlerts: true                 # kubectl apply observability/prom-stack/alerts/ after the stack
   llmDashboards: true             # kubectl apply -k observability/prom-stack/dashboards/ after the stack
+  videoObservability: false       # opt-in: alerts/video/ and dashboards/video/ (H3 / Phanmovie)
   nodeProblemDetector: true
   descheduler: true
 

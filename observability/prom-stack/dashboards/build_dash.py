@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 # 生成 LLM 推理的 Grafana dashboard JSON。部署的是生成出来的 JSON(kustomization.yaml 把它们做成 ConfigMap)。
 #
-#   python3 build_dash.py                 # 生成全部 5 个,写到本脚本所在目录
+#   python3 build_dash.py                 # 生成全部 4 个。video 写到 video/,其余写到本脚本所在目录
 #   python3 build_dash.py health gpu      # 只生成指定的
 #   python3 build_dash.py --stdout main   # 打印 Grafana API 的 POST body(给仍用 API 导入的集群),不写文件
 #
-#   main   -> llm-obs-dashboard.json     LLM推理性能指标(性能/429/引擎状态)    uid=llm-obs-bodylog
-#   health -> llm-health-dashboard.json  服务健康总览(所有服务一张表 + 副本)   uid=llm-health
-#   gpu    -> llm-gpu-dashboard.json     GPU硬件监控(DCGM 温度/显存/util/降频) uid=llm-gpu
-#   h3     -> h3-dashboard.json          H3 视频生成                           uid=h3-video
-#   phanmovie-m1 -> phanmovie-m1-dashboard.json  Phanmovie M1 视频生成        uid=phanmovie-m1-video
+#   main   -> llm-obs-dashboard.json      LLM推理性能指标(性能/429/引擎状态)    uid=llm-obs-bodylog
+#   health -> llm-health-dashboard.json   服务健康总览(所有服务一张表 + 副本)   uid=llm-health
+#   gpu    -> llm-gpu-dashboard.json      GPU硬件监控(DCGM 温度/显存/util/降频) uid=llm-gpu
+#   video  -> video/h3-dashboard.json     视频生成(H3 + Phanmovie M1)           uid=h3-video
 import json, sys
 
 DS = {"type": "prometheus", "uid": "prometheus"}
@@ -59,27 +58,22 @@ VAR_GPU_SCOPE = {"name": "gpu_scope", "type": "custom", "label": "GPU 范围",
                              {"text": "全集群", "value": "1", "selected": True}],
                  "current": {"text": "全集群", "value": "1"}, "includeAll": False, "multi": False}
 
-# H3 runs as one release per namespace (a second stack with a replacement text
-# encoder lives alongside the first). Every H3 query below filters on this, and
-# every aggregation keeps the namespace label -- without it `max by (capability,
-# status)` silently merges the stacks and label_replace stamps the result with
-# whichever deployment name is hardcoded.
-H3_NS = 'namespace=~"$namespace"'
-
-VAR_H3_NS = {"name": "namespace", "type": "query", "datasource": DS,
-             "query": {"query": 'label_values(kube_deployment_status_replicas'
-                                '{deployment=~".*minimax-h3-server-.*"}, namespace)', "refId": "ns"},
-             "refresh": 2, "includeAll": True, "allValue": ".*", "multi": True,
-             "current": {"text": "All", "value": "$__all"}, "sort": 1, "label": "namespace"}
-
-PHANMOVIE_NS = 'namespace=~"$namespace"'
-PHANMOVIE_DEPLOY = 'deployment=~".*phanmovie-m1-.*"'
-VAR_PHANMOVIE_NS = {"name": "namespace", "type": "query", "datasource": DS,
-                    "query": {"query": 'label_values(kube_deployment_status_replicas'
-                                           '{deployment=~".*phanmovie-m1-(msr|ti2vid)-two-stages"}, namespace)',
-                              "refId": "ns"},
-                    "refresh": 2, "includeAll": True, "allValue": ".*", "multi": True,
-                    "current": {"text": "All", "value": "$__all"}, "sort": 1, "label": "namespace"}
+# One video dashboard covers H3 and Phanmovie M1. The namespace variable is the
+# service picker: its query is the union of the two deployment patterns. Every
+# video query filters on VIDEO_NS, and aggregations keep namespace so two stacks
+# do not collapse into each other.
+VIDEO_NS = 'namespace=~"$namespace"'
+VAR_VIDEO_NS = {"name": "namespace", "type": "query", "datasource": DS,
+                "query": {"query": 'label_values(kube_deployment_status_replicas'
+                                   '{deployment=~".*minimax-h3-server-.*|.*phanmovie-m1-(msr|ti2vid)-two-stages"}, namespace)',
+                          "refId": "ns"},
+                "refresh": 2, "includeAll": True, "allValue": ".*", "multi": True,
+                "current": {"text": "All", "value": "$__all"}, "sort": 1, "label": "namespace"}
+# Phanmovie helpers below still say PHANMOVIE_NS; it is this same filter.
+PHANMOVIE_NS = VIDEO_NS
+H3_DEPLOY = 'deployment=~".*minimax-h3-.*"'
+PM_DEPLOY = 'deployment=~".*phanmovie-m1-.*"'
+VIDEO_DEPLOY = 'deployment=~".*minimax-h3-.*|.*phanmovie-m1-.*"'
 
 panels, _id, _y = [], [1], [0]
 
@@ -1494,133 +1488,6 @@ def build_health():
             "graphTooltip": 2,
             "templating": {"list": [VAR_SERVICE_ALL]}, "panels": panels}
 
-# ══════════════════════════════════════════════════════════════════════
-# H3 视频生成(minimax-h3):积压 / 异常 / 后端 SGLang / 副本
-#
-# ⚠️ 聚合口径是这张表最容易做错的地方 —— H3 的指标分两类(见 server.py 的 HELP):
-#   · **集群维度**:每个副本都从共享 PostgreSQL 读同一份值、各报一次。
-#     h3_queue_tasks / completed_24h / oldest_*_age / waiting_takeover / backend_unavailable
-#     → 必须 max() 去重;用 sum() 会按副本数(当前 4)成倍放大。
-#   · **每副本自己的值**:running_on_instance / backend_up / backend_jobs(各报各的 SGLang)
-#     → 这几个才该 sum()/按 pod 展开。
-#
-# ⚠️ h3_queue_tasks 是【库里各状态的任务数】,含历史累计的 succeeded —— 画"全部状态"
-#   会被 succeeded 的存量压平,看不出问题(第一版就踩了:三张图都在画同一个 32)。
-#   所以这里只画 **queued/running(积压)**,完成量交给 completed_24h(滚动窗口)。
-#
-# ⚠️ ts() 不推进 _y[0](只读不写),每排面板之后必须手动 _y[0] += 8,
-#   否则下一个 row() 会压在上一排面板头上(第一版踩过:面板串到别的分组去了)。
-# ══════════════════════════════════════════════════════════════════════
-
-def h3_status_table():
-    """H3 当前状态:每个工作负载一行(router / fl2va / ref2va)。
-
-    所有列都按 **deployment** 对齐,而 H3 的业务指标本身没有 deployment 标签,
-    所以要把它们映射过去:
-      · running_on_instance 的 h3_instance 是 **Pod 名** → 正则剥掉 "-<rs哈希>-<后缀>";
-      · h3_queue_tasks 的 capability(fl2va/ref2va) → 拼成 "h3-minimax-h3-server-<capability>"。
-
-    两个坑(都踩过,写下来免得再犯):
-      ① `or (0 * X)` 兜底时,右侧必须也 `sum by (deployment)` —— 否则右侧还带着
-         namespace/job/instance 等标签,与左侧标签集不同,`or` 不去重,表格会出现重复行。
-      ② 重启数按 Pod 名反推 deployment 时,**选择器里就要过滤** Pod 名形状
-         (`-<8~10位哈希>-<5位后缀>`)。否则 StatefulSet 时代遗留的 Pod 名
-         (h3-minimax-h3-server-fl2va-0)会匹配成 deployment="h3-minimax-h3-server",
-         再加上匹配不上的会归到空名字,表里多出 `?` 和半截名的假行。
-    """
-    NS = H3_NS
-    # 每条查询都必须 sum by (deployment) —— KSM 的原始 series 带着 __name__/container/
-    # endpoint/instance/job/pod/uid 一大串标签,各条查询标签集不同,表格的 merge 就 join 不到
-    # 同一行:结果是【同一个 deployment 裂成多行】(一行只有"就绪"、另一行只有"期望"),
-    # 而且那些标签会全部变成多余的列。聚合掉只剩 deployment,才能合成一行。(踩过)
-    # ⚠️ 必须同时按 deployment 名过滤,不能只靠 namespace:变量选 All 时
-    # namespace=~".*" 匹配所有 namespace,KSM 的通用指标会把全集群上百个
-    # deployment 拉进这张表(回放实测:rook-ceph / cert-manager / network-operator 全来了)。
-    # 过滤用 chart 名 minimax-h3(不带 release 名),两套 release 都匹配得上。
-    H3D = 'deployment=~".*minimax-h3-.*"'
-    R = 'sum by (deployment) (kube_deployment_status_replicas_ready{%s,%s})' % (NS, H3D)
-    D = 'sum by (deployment) (kube_deployment_status_replicas{%s,%s})' % (NS, H3D)
-    Z = '(0 * sum by (deployment) (%s))' % R          # 空闲时补 0,见坑 ①
-    POD_RE = '[a-f0-9]{8,10}-[a-z0-9]{5}'
-    qs = [
-        (R, "就绪"),
-        (D, "期望"),
-        # 2=就绪>=期望 / 1=有就绪但不足 / 0=全挂。分母用期望而非实际,理由同健康总览。
-        ('(%s > bool 0) + (%s >= bool %s)' % (R, R, D), "状态"),
-        ('sum by (deployment) (label_replace(h3_queue_running_on_instance{%s},'
-         ' "deployment", "$1", "h3_instance", "(.*)-[^-]+-[^-]+")) or %s' % (NS, Z), "正在执行"),
-        # deployment 名从 **job** 取,不再拼 "h3-minimax-h3-server-<capability>":
-        # 那个前缀是写死的 release 名,第二套 release 的任务会被记到第一套那一行上。
-        # job 标签就是 Service 名 = Deployment 名(实测两套各自的 job 与 capability 一一对应)。
-        # by 里保留 namespace:否则 max 会跨 namespace 取两套的最大值。
-        ('sum by (deployment) (label_replace(max by (namespace,job,status) '
-         '(h3_queue_tasks{%s,status=~"queued|running"}),'
-         ' "deployment", "$1", "job", "(.*)")) or %s' % (NS, Z), "积压"),
-        # ⚠️ 24h 失败数【不能】用 h3_queue_completed_24h:它带着 job/service 标签、看着像按服务分,
-        #    但值是集群级的(每个副本都从共享 PG 读同一份,两个 job 报的是同一个数)——
-        #    按 job 拆会把同一批失败在每行各显示一次。只能从 capability 推(实测:capability 推出
-        #    fl2va=2 / ref2va 无 series,合计正好等于集群级的 2)。
-        #    子查询分辨率给 5m 而不是 1h:1h 的话最近一小时内的失败要等到下个整点才进得来。
-        ('round(sum by (deployment) (label_replace(delta(max by (namespace,job,status) '
-         '(h3_queue_tasks{%s,status="failed"})[24h:5m]),'
-         ' "deployment", "$1", "job", "(.*)"))) or %s' % (NS, Z), "错误24h"),
-        ('round(sum by (deployment) (increase(label_replace('
-         'kube_pod_container_status_restarts_total{%s,pod=~".*minimax-h3-.*-%s"},'
-         ' "deployment", "$1", "pod", "^(.*)-%s$")[24h:1h]))) or %s' % (NS, POD_RE, POD_RE, Z), "重启24h"),
-    ]
-    tg = [{"refId": chr(65 + i), "expr": e, "legendFormat": l, "datasource": DS,
-           "format": "table", "instant": True} for i, (e, l) in enumerate(qs)]
-    # refId 由 qs 推导,不手写:中间插一列就要把后面每个 "Value #X" 挪一格,手维护迟早错位,
-    # 而错位是静默的(列名对、值是别人的)。同 health_table。
-    ref = {lbl: "Value #" + chr(65 + i) for i, (_, lbl) in enumerate(qs)}
-    rename = dict({v: k for k, v in ref.items()}, deployment="工作负载")
-    cols = ["状态", "就绪", "期望", "正在执行", "积压", "错误24h", "重启24h"]
-    order = dict({"deployment": 0}, **{ref[c]: i + 1 for i, c in enumerate(cols)})
-    ov = [{"matcher": {"id": "byName", "options": n}, "properties": [{"id": "custom.width", "value": w}]}
-          for n, w in [("工作负载", 300), ("状态", 90), ("就绪", 70), ("期望", 70),
-                       ("正在执行", 90), ("积压", 80), ("错误24h", 90), ("重启24h", 90)]]
-    ov += [
-        {"matcher": {"id": "byName", "options": "状态"}, "properties": [
-            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
-            {"id": "mappings", "value": [{"type": "value", "options": {
-                "0": {"text": "DOWN", "color": "red"}, "1": {"text": "降级", "color": "orange"},
-                "2": {"text": "UP", "color": "green"}}}]},
-            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
-                {"color": "red", "value": None}, {"color": "orange", "value": 1}, {"color": "green", "value": 2}]}}]},
-        {"matcher": {"id": "byName", "options": "积压"}, "properties": [
-            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
-            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
-                {"color": "green", "value": None}, {"color": "orange", "value": 5}, {"color": "red", "value": 20}]}}]},
-        {"matcher": {"id": "byName", "options": "错误24h"}, "properties": [
-            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
-            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
-                {"color": "green", "value": None}, {"color": "orange", "value": 1}, {"color": "red", "value": 5}]}}]},
-        {"matcher": {"id": "byName", "options": "重启24h"}, "properties": [
-            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
-            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
-                {"color": "green", "value": None}, {"color": "orange", "value": 1}, {"color": "red", "value": 3}]}}]},
-    ]
-    panels.append({"type": "table", "id": nid(), "title": "当前状态", "datasource": DS,
-                   "description": "每个工作负载一行。状态:UP(就绪≥期望)/降级(有就绪但不足期望)/DOWN。"
-                                  "正在执行=该池各副本手上的任务数之和(单副本最多 1);积压=queued+running;"
-                                  "错误24h=过去 24 小时进入 failed 终态的任务数(按能力池拆开,"
-                                  "不是集群级的 h3_queue_completed_24h —— 那个按服务拆会重复计数)。"
-                                  "router 没有业务指标,这几列恒为 0 属正常。",
-                   # 高度按行数给:每套 release 占 3 行(router/fl2va/ref2va)。h=6 只放得下
-                   # 表头+3 行,第二套 release 上线后表格就得滚动(实拍:6 行只露出 3 行半)。
-                   # Grafana 的 table 没有自适应高度,只能给够:h=10 配 cellHeight=sm
-                   # 约容纳 8 行,够两套半;再加一套要连同下面的 _y[0] 一起调。
-                   "gridPos": {"h": 10, "w": 24, "x": 0, "y": _y[0]}, "targets": tg,
-                   "fieldConfig": {"defaults": {"custom": {"align": "auto"}}, "overrides": ov},
-                   "transformations": [{"id": "merge", "options": {}},
-                       {"id": "organize", "options": {"excludeByName": {"Time": True},
-                                                      "renameByName": rename, "indexByName": order}}],
-                   "options": {"showHeader": True, "cellHeight": "sm",
-                               "sortBy": [{"displayName": "工作负载"}]}})
-    # ⚠️ 必须与上面的 gridPos.h 一致:_y[0] 不跟着加,下一排面板会压在这张表上。
-    _y[0] += 10
-
-
 
 def check_table_overrides(d):
     """Fail the build on a byName override that matches no column in that table.
@@ -1655,136 +1522,136 @@ def check_table_overrides(d):
     if bad:
         raise SystemExit("dead table overrides:\n  " + "\n  ".join(bad))
 
-def build_h3():
-    reset()
-
-    row("当前状态")
-    h3_status_table()
-
-    row("积压与吞吐")
-    # ⚠️ h3_queue_tasks 只上报**实际存在的** (capability,status) 组合 —— 空闲时没有
-    #   queued/running 这两行,series 整个不存在,面板会显示 "No data"。那分不清
-    #   「真没积压」和「采集挂了」,所以这里补 0:
-    #     · 总量:两条 target 各自 `or vector(0)`,legend 写死(补出来的 0 没有 status 标签);
-    #     · 按池:用 `0 * max by(capability)(h3_queue_backend_up)` 兜底 ——
-    #       backend_up 每个 capability 恒有,正好提供带正确标签的 0。
-    ts("积压任务(按能力池 × 状态)",
-       [('max by (namespace,capability,status) (h3_queue_tasks{%s,status="queued"}) '
-         'or label_replace(0 * max by (namespace,capability) (h3_queue_backend_up{%s}), "status", "queued", "", "")' % (H3_NS, H3_NS),
-         "{{namespace}} {{capability}} {{status}}"),
-        ('max by (namespace,capability,status) (h3_queue_tasks{%s,status="running"}) '
-         'or label_replace(0 * max by (namespace,capability) (h3_queue_backend_up{%s}), "status", "running", "", "")' % (H3_NS, H3_NS),
-         "{{namespace}} {{capability}} {{status}}")],
-       w=8, stacking=True,
-       desc="**只画 queued/running**:h3_queue_tasks 含历史累计的 succeeded,一起画会被存量压平、"
-            "看不出积压。堆叠,所以顶端就是总积压;分组同时按能力池(fl2va 文生视频 / ref2va 参考图)"
-            "和状态拆开,一张图既看得出总量抬头,也看得出是哪个池、卡在排队还是在跑。"
-            "空闲时补 0(而不是 No data),这样能区分「真没积压」和「采集挂了」—— "
-            "h3_queue_tasks 只上报**实际存在的** (capability,status) 组合,空闲时那两行整个不存在;"
-            "补零用 h3_queue_backend_up(每个 capability 恒有)再 label_replace 补上 status,"
-            "这样补出来的 0 标签集与真实 series 一致,图例不会多出没名字的一条。"
-            "这张图抬头 = 产能跟不上或有任务卡住。")
-    ts("完成量(每 10 分钟)+ 历史累计",
-       [('sum by (namespace,status) (rate(max by (namespace,capability,status) '
-         '(h3_queue_tasks{%s,status=~"succeeded|failed|cancelled"})[$__rate_interval:])) * 600' % H3_NS,
-         "{{namespace}} {{status}}"),
-        # 累计线:h3_queue_tasks 本身就是累计值,直接画(24h 实测单调、零回退)。
-        # 量级与速率差两个数量级(324 vs 0~2),必须挂右轴,否则速率线会被压成一条贴地的直线。
-        ('sum by (namespace,status) (max by (namespace,capability,status) '
-         '(h3_queue_tasks{%s,status=~"succeeded|failed|cancelled"}))' % H3_NS,
-         "{{namespace}} {{status}} 累计")],
-       unit="short", w=8, x=8,
-       # ⚠️ interval="10m" 是这张图的关键:任务完成是【稀疏离散事件】(高峰期也才每分钟 2~4 个),
-       #   窗口短于 10 分钟时曲线会在 0 和 1 之间高频跳变、糊成一片竖线(2026-09-16 实拍:
-       #   2 天视图下窗口 ~190s,28% 的点是 0,峰值只有 1.33)。把最小步长顶到 10m 后
-       #   $__rate_interval ≥ 10m30s,零点降到 16%、峰值 9,而积分仍精确等于真值 231。
-       #   ×600 而非 ×60:读数随之改成「每 10 分钟完成数」—— 窗口≈10min 时基本都是整数。
-       interval="10m",
-       # 图例走 table 模式:list 模式下,挂右轴的那两条会被 Grafana 推到图例行的最右端,
-       # 与左轴那两条被一大段空白隔开(2026-09-16 实拍)。table 把四条竖排在一起,
-       # 顺带给出当前值/峰值 —— 累计线的"当前值"就是至今总数,正好是想看的。
-       legend_calcs=LEGEND_CALCS,
-       overrides=[{"matcher": {"id": "byRegexp", "options": ".* 累计$"},
-                   "properties": [{"id": "custom.axisPlacement", "value": "right"},
-                                  {"id": "custom.fillOpacity", "value": 0},
-                                  {"id": "custom.lineStyle",
-                                   "value": {"fill": "dash", "dash": [8, 8]}}]}] +
-                 # 四条线颜色写死。不写死的话 Grafana 按 series 出现顺序发调色板色,
-                 # 结果 failed 被分到绿色(2026-09-16 实拍)—— 失败画成绿的是会看错的。
-                 # 而且顺序会随 series 有无而变(比如哪天出现 cancelled),颜色就跟着漂。
-                 # 语义:成功=绿系、失败=红系;实线(速率)用正色,虚线(累计)用同系浅一档。
-                 [{"matcher": {"id": "byName", "options": n},
-                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
-                  for n, c in [("succeeded", "green"), ("succeeded 累计", "semi-dark-green"),
-                               ("failed", "red"), ("failed 累计", "orange"),
-                               ("cancelled", "purple"), ("cancelled 累计", "semi-dark-purple")]],
-       desc="两组线,两个纵轴:\n\n"
-            "**实线(左轴)= 当前出活速度**,每 10 分钟进入终态的任务数。取自 h3_queue_tasks(累计值)的速率,"
-            "不是 24h 滚动存量 —— 后者忙完之后会平在高位、看不出此刻有没有在出活。"
-            "窗口跟着缩放走($__rate_interval,下限 10 分钟),所以任何时间范围下都不漏采"
-            "(写死窗口时看 2 天会漏掉 20%+,failed 甚至整条消失);下限 10 分钟是因为完成是稀疏离散事件,"
-            "窗口再短就会在 0/1 之间高频跳变糊成一片。偶尔出现小数是 rate 对窗口边界的外推"
-            "(Prometheus 只存累计值快照,求增量必然外推),不是精度问题。\n\n"
-            "**虚线(右轴)= 历史累计**,建库以来各终态的总数,只增不减。斜率就是左轴那条线。\n\n"
-            "速率归零 = 当前没有任务完成(是空闲还是卡住,看左边的积压图和最老任务年龄)。"
-            "拉长时间范围会被窗口平滑,速率峰值变矮属正常。failed/cancelled 抬头是质量信号。")
-    # 这个**故意不补 0**:0 的含义是「有任务、刚进来 0 秒」,和「根本没有任务」是两回事,
-    # 补零等于撒谎(会让"有没有卡住的任务"这个判断失真)。改成在标题里点明空闲即无数据。
-    ts("最老任务年龄(空闲时无数据)",
-       [('max by (namespace) (h3_queue_oldest_queued_age_seconds{%s})' % H3_NS, "{{namespace}} 最老排队"),
-        ('max by (namespace) (h3_queue_oldest_running_age_seconds{%s})' % H3_NS, "{{namespace}} 最老运行中")],
-       unit="s", w=8, x=16,
-       desc="没有排队/运行中的任务时**不上报**,所以空闲时是 No data —— 这里**故意不补 0**:"
-            "0 表示「有任务、刚进来」,与「没有任务」语义不同,补零会让判断失真。"
-            "运行中那条一直涨 = 有任务卡住。")
-    _y[0] += 8
-
-    # 原先分「后端 SGLang」「副本」两节,实测证实其中两对面板是重复的(结构上必然重复,
-    # 不只是当下数值巧合),已删:
-    #   · SGLang 可达性(backend_up) ≡ 就绪副本数 —— Pod Ready 要求两个容器都 ready,
-    #     而 sglang 容器自己就有 readinessProbe(/health),就绪数已蕴含"后端可达"。
-    #   · SGLang 作业数(in_progress) ≡ 各副本正在执行的任务 —— 一个 Pod 只有一个
-    #     TaskWorker、最多一条在途任务;state=queued 也必然恒 0(一次只提交一个)。
-    row("运行与健康")
-    ts("各副本正在执行的任务",
-       [('sum by (h3_instance) (h3_queue_running_on_instance{%s})' % H3_NS, "{{h3_instance}}")],
-       w=8, desc="每个副本手上正在跑的任务数(单副本最多 1)。既能看负载分布,也能看出谁在干活、谁闲着。")
-    ts("副本数(期望 / 就绪)",
-       [('kube_deployment_status_replicas{%s,deployment=~".*minimax-h3-.*"}' % H3_NS, "{{deployment}} 期望"),
-        ('kube_deployment_status_replicas_ready{%s,deployment=~".*minimax-h3-.*"}' % H3_NS, "{{deployment}} 就绪")],
-       w=8, x=8, desc="来自 kube-state-metrics。就绪 < 期望 = 正在滚动或有副本起不来(**包含 SGLang 没就绪**"
-                      "的情况,因为 sglang 容器有自己的 readinessProbe);滚动更新时 maxSurge=1 会短暂出现就绪 > 期望。")
-    ts("异常任务",
-       [('max by (namespace) (h3_queue_waiting_takeover{%s})' % H3_NS, "{{namespace}} 等待接管"),
-        ('max by (namespace) (h3_queue_backend_unavailable{%s})' % H3_NS, "{{namespace}} 与 SGLang 失联")],
-       w=8, x=16,
-       desc="两条都是**持续大于 0 才算问题**。等待接管:租约过期/为空、等别副本接手 —— 持续大于 0 = "
-            "该能力池副本全挂或全卡(滚动时短暂抬头正常)。与 SGLang 失联:running 但连不上后端、仍在租约内重试。")
-    _y[0] += 8
-
-    return {"uid": "h3-video", "title": "H3 视频生成", "tags": ["h3", "video", "minimax"],
-            "timezone": "browser", "schemaVersion": 42, "refresh": "30s",
-            "time": {"from": "now-6h", "to": "now"},
-            "graphTooltip": 2,
-            "templating": {"list": [VAR_H3_NS]}, "panels": panels}
-
-
 # ══════════════════════════════════════════════════════════════════════
-# Phanmovie M1 视频生成:共享 DB 任务 / 池级队列 / Executor GPU / 副本
+# 视频生成(H3 + Phanmovie M1),一张 dashboard,uid 仍是 h3-video。
 #
-# 指标语义由 phanmovie_server/phanmovie_service/service.py 定义:
-#   · phanmovie_jobs / oldest_ready / retained_* / expired_execution_leases
-#     是共享 PostgreSQL 的全局值,每个 API 副本都报一次,只能 max() 去重。
-#   · pool_ready / pool_executing / gpus 是当前 pool + recipe 的值;同池副本
-#     重复,先按 service/pool/state 取 max,需要跨池合计时再对结果 sum。
-#   · done 和 retained_* 都受任务 Retention 清理影响,会下降,不是 Counter;
-#     不能用 rate()/increase() 伪造吞吐或 24h 新增量。
-#   · jobs_submitted_total / jobs_finished_total{status} 是 pm_job_totals 持久化的
-#     数据库级 Counter,跨副本取 max,只能统计全库任务量。
-#   · pool_jobs_submitted_total / pool_jobs_finished_total{pool,status} 按 workflow_name
-#     持久化累计,跨 recipe 合并;pool_completed_24h 才是按 finished_at 统计的滚动
-#     24h Gauge,不能用 offset 或 increase 再计算。
+# 聚合口径(写查询前先看这个):
+#   · 集群维度,每个副本从共享库读同一份值:h3_queue_tasks / oldest_*_age /
+#     waiting_takeover / backend_unavailable,以及 phanmovie_jobs / oldest_ready /
+#     retained_* / expired_execution_leases。必须 max() 去重,裸 sum() 会按副本数放大。
+#   · 每副本自己的值:h3_queue_running_on_instance。这个才按副本 sum。
+#   · Phanmovie 的 pool_* / gpus 是当前 pool 的值,同池副本先 max,再按 pool 用。
+#   · h3_queue_tasks 和 phanmovie_pool_jobs_*_total 都是累计计数器。
+#     phanmovie_retained_* / done 会被 Retention 清掉,不是计数器,不能 rate()。
+#
+# ⚠️ ts() 不推进 _y[0],每排面板之后要自己加高度,否则下一行压上来。
 # ══════════════════════════════════════════════════════════════════════
+
+def union(*exprs):
+    """Keep both sides. Callers that compare the result must parenthesize: `>` binds tighter than `or`."""
+    return '\n  or\n'.join('(%s)' % e for e in exprs)
+
+
+def video_status_table():
+    """当前状态:每个 Deployment 一行,7 列。每列是 H3 查询 or Phanmovie 查询。
+
+    两边都 sum by (namespace, deployment)。只按 deployment 聚合会把同名工作负载
+    跨 namespace 并成一行;Deployment 名在两个服务之间不冲突,但 H3 可以有多套 release。
+    namespace 列不展示(和 Phanmovie 原来一样),避免多出第 8 列。
+
+    积压两边对齐为「只算排队」:H3 取 status=queued,Phanmovie 取 ready。
+    正在执行已经单独一列(H3 running_on_instance / Phanmovie execute)。
+    H3 没有业务指标的工作负载用 0 补齐;Phanmovie 的 router 保持空白,不把缺失伪装成 0。
+    """
+    H3_R = ('sum by (namespace,deployment) (kube_deployment_status_replicas_ready{%s,%s})'
+            % (VIDEO_NS, H3_DEPLOY))
+    H3_D = ('sum by (namespace,deployment) (kube_deployment_status_replicas{%s,%s})'
+            % (VIDEO_NS, H3_DEPLOY))
+    PM_R = ('sum by (namespace,deployment) (kube_deployment_status_replicas_ready{%s,%s})'
+            % (VIDEO_NS, PM_DEPLOY))
+    PM_D = ('sum by (namespace,deployment) (kube_deployment_status_replicas{%s,%s})'
+            % (VIDEO_NS, PM_DEPLOY))
+    H3_Z = '(0 * (%s))' % H3_R
+    PM_Z = '(0 * (%s))' % PM_R
+    # H3 的 pod-template-hash 这里按十六进制写;Phanmovie 的 ReplicaSet 用安全字母表。
+    H3_POD_RE = '[a-f0-9]{8,10}-[a-z0-9]{5}'
+    PM_POD_RE = '[a-z0-9]{8,10}-[a-z0-9]{5}'
+
+    def tri(r, d):
+        return '((%s) > bool 0) + ((%s) >= bool (%s))' % (r, r, d)
+
+    def pm_pool(metric, extra=''):
+        # job 是 Service 名,chart 里 Service 与 Deployment 同名。先按 job/pool max 去掉副本重复。
+        return ('(sum by (namespace,deployment) (label_replace('
+                'max by (namespace,job,pool) (%s{%s%s}), '
+                '"deployment", "$1", "job", "(.*)"))) '
+                'and on (namespace,deployment) (%s)') % (metric, VIDEO_NS, extra, PM_D)
+
+    def restarts(pod_substr, pod_re, zero):
+        return ('(round(sum by (namespace,deployment) (increase(label_replace('
+                'kube_pod_container_status_restarts_total{%s,pod=~".*%s-.*-%s"},'
+                ' "deployment", "$1", "pod", "^(.*)-%s$")[24h:1h])))) or %s'
+                % (VIDEO_NS, pod_substr, pod_re, pod_re, zero))
+
+    h3_exec = ('(sum by (namespace,deployment) (label_replace(h3_queue_running_on_instance{%s},'
+               ' "deployment", "$1", "h3_instance", "(.*)-[^-]+-[^-]+"))) or %s'
+               % (VIDEO_NS, H3_Z))
+    h3_backlog = ('(sum by (namespace,deployment) (label_replace('
+                  'max by (namespace,job,status) (h3_queue_tasks{%s,status="queued"}),'
+                  ' "deployment", "$1", "job", "(.*)"))) or %s' % (VIDEO_NS, H3_Z))
+    h3_err = ('(round(sum by (namespace,deployment) (label_replace(delta('
+              'max by (namespace,job,status) (h3_queue_tasks{%s,status="failed"})[24h:5m]),'
+              ' "deployment", "$1", "job", "(.*)")))) or %s' % (VIDEO_NS, H3_Z))
+    qs = [
+        (union(H3_R, PM_R), "就绪"),
+        (union(H3_D, PM_D), "期望"),
+        (union(tri(H3_R, H3_D), tri(PM_R, PM_D)), "状态"),
+        (union(h3_exec, pm_pool('phanmovie_pool_executing_jobs')), "正在执行"),
+        (union(h3_backlog, pm_pool('phanmovie_pool_ready_jobs')), "积压"),
+        (union(h3_err, pm_pool('phanmovie_pool_completed_24h', ',status="failed"')), "错误24h"),
+        (union(restarts('minimax-h3', H3_POD_RE, H3_Z),
+               restarts('phanmovie-m1', PM_POD_RE, PM_Z)), "重启24h"),
+    ]
+    tg = [{"refId": chr(65 + i), "expr": e, "legendFormat": l, "datasource": DS,
+           "format": "table", "instant": True} for i, (e, l) in enumerate(qs)]
+    ref = {lbl: "Value #" + chr(65 + i) for i, (_, lbl) in enumerate(qs)}
+    rename = dict({v: k for k, v in ref.items()}, deployment="工作负载")
+    cols = ["状态", "就绪", "期望", "正在执行", "积压", "错误24h", "重启24h"]
+    order = {"deployment": 0}
+    order.update({ref[c]: i + 1 for i, c in enumerate(cols)})
+    ov = [{"matcher": {"id": "byName", "options": n}, "properties": [{"id": "custom.width", "value": w}]}
+          for n, w in [("工作负载", 330), ("状态", 90), ("就绪", 70), ("期望", 70),
+                       ("正在执行", 90), ("积压", 80), ("错误24h", 90), ("重启24h", 90)]]
+    ov += [
+        {"matcher": {"id": "byName", "options": "状态"}, "properties": [
+            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
+            {"id": "mappings", "value": [{"type": "value", "options": {
+                "0": {"text": "DOWN", "color": "red"}, "1": {"text": "降级", "color": "orange"},
+                "2": {"text": "UP", "color": "green"}}}]},
+            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                {"color": "red", "value": None}, {"color": "orange", "value": 1}, {"color": "green", "value": 2}]}}]},
+        {"matcher": {"id": "byName", "options": "积压"}, "properties": [
+            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
+            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                {"color": "green", "value": None}, {"color": "orange", "value": 5}, {"color": "red", "value": 20}]}}]},
+        {"matcher": {"id": "byName", "options": "错误24h"}, "properties": [
+            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
+            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                {"color": "green", "value": None}, {"color": "orange", "value": 1}, {"color": "red", "value": 5}]}}]},
+        {"matcher": {"id": "byName", "options": "重启24h"}, "properties": [
+            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
+            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                {"color": "green", "value": None}, {"color": "orange", "value": 1}, {"color": "red", "value": 3}]}}]},
+    ]
+    panels.append({"type": "table", "id": nid(), "title": "当前状态", "datasource": DS,
+                   "description": "每个 Deployment 一行(router + 各池)。状态:UP(就绪≥期望)/降级/DOWN。"
+                                  "正在执行:H3 是该池各副本手上的任务数之和(单副本最多 1),Phanmovie 是 execute。"
+                                  "积压两边同一口径,只算排队:H3 为 queued,Phanmovie 为 ready(等待 Executor)。"
+                                  "正在执行已经单独一列,不再把 running 加进积压。"
+                                  "错误24h:H3 是 24h 内进入 failed 的任务数(按 capability 拆,不用集群级的 "
+                                  "h3_queue_completed_24h);Phanmovie 是按 finished_at 的滚动 24h 失败 Gauge。"
+                                  "H3 没有业务指标的工作负载这几列是 0;Phanmovie 的 router 没有池指标,业务列空白。"
+                                  "采集整个缺失时 Phanmovie 不把空白填成 0。",
+                   # router + 2 池,两边一共 6 行,h=10 放得下。再多一套 H3 release 就要滚动。
+                   "gridPos": {"h": 10, "w": 24, "x": 0, "y": _y[0]}, "targets": tg,
+                   "fieldConfig": {"defaults": {"custom": {"align": "auto"}}, "overrides": ov},
+                   "transformations": [{"id": "merge", "options": {}},
+                       {"id": "organize", "options": {"excludeByName": {"Time": True, "namespace": True},
+                                                      "renameByName": rename, "indexByName": order}}],
+                   "options": {"showHeader": True, "cellHeight": "sm",
+                               "sortBy": [{"displayName": "工作负载"}]}})
+    _y[0] += 10
+
 
 def phanmovie_phase(phase):
     """全局 phase 存量;空闲时补 0,采集目标全部消失时仍保持 No data。
@@ -1807,17 +1674,29 @@ def phanmovie_counter_delta(metric, status=None):
     return '(%s)\n  - (%s)' % (current, initial)
 
 
-def phanmovie_stat(title, metric, status, color, x, desc):
-    """Instant Stat:区间末尾值 - 区间末尾前 $__range 的值。"""
-    detail = ("取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。"
-              "区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,"
-              "两端边界受默认 30s 采集间隔影响。") + desc
+def h3_range_delta(status):
+    """h3_queue_tasks 是按 capability 的累计计数器,$__range 首尾相减即该状态的增量。"""
+    cur = ('max by (namespace,capability,status) (h3_queue_tasks{%s,status="%s"})'
+           % (VIDEO_NS, status))
+    prev = ('max by (namespace,capability,status) (h3_queue_tasks{%s,status="%s"} offset $__range)'
+            % (VIDEO_NS, status))
+    diff = '((%s)\n  - (%s))' % (cur, prev)
+    # capability 对齐到 pool,和 Phanmovie 的分池图例用同一套名字。
+    return ('sum by (namespace,pool,status) (label_replace(%s, "pool", "$1", "capability", "(.*)"))'
+            % diff)
+
+
+def video_stat(title, expr, color, x, desc):
+    """Instant Stat:区间末尾值减 $__range 之前的值。"""
+    detail = ("区间首尾的 Counter 差值。H3 按 capability 计(图例里写成 pool),"
+              "Phanmovie 按 pool 计,同池多个副本用 max 合并。"
+              "区间起点还没有这条 series 时差值为空(例如该池从未出现过这个状态)。"
+              "累计从各自的库内计数开始,采集间隔默认 30s,两端会差一个采样。") + desc
     panels.append({
         "type": "stat", "id": nid(), "title": title, "datasource": DS,
         "description": detail,
         "gridPos": {"h": 4, "w": 8, "x": x, "y": _y[0]},
-        "targets": [{"refId": "A", "expr": phanmovie_counter_delta(metric, status),
-                     "legendFormat": "{{pool}} / {{status}}" if status else "{{pool}}",
+        "targets": [{"refId": "A", "expr": expr, "legendFormat": "{{namespace}} {{pool}}",
                      "datasource": DS, "instant": True}],
         "fieldConfig": {
             "defaults": {"unit": "short", "decimals": 0,
@@ -1829,107 +1708,16 @@ def phanmovie_stat(title, metric, status, color, x, desc):
             "colorMode": "background_solid", "graphMode": "none", "justifyMode": "auto"}})
 
 
-def phanmovie_status_table():
-    """工作负载状态 + 当前池队列;保留 namespace 防止同名 Deployment 跨 ns 合并。"""
-    R = 'sum by (namespace,deployment) (kube_deployment_status_replicas_ready{%s,%s})' % (
-        PHANMOVIE_NS, PHANMOVIE_DEPLOY)
-    D = 'sum by (namespace,deployment) (kube_deployment_status_replicas{%s,%s})' % (
-        PHANMOVIE_NS, PHANMOVIE_DEPLOY)
-    Z = '(0 * sum by (namespace,deployment) (%s))' % R
-    # ReplicaSet 的 pod-template-hash 使用安全字母表,并不限于十六进制。
-    POD_RE = '[a-z0-9]{8,10}-[a-z0-9]{5}'
-
-    def pool_metric(metric, extra_labels=""):
-        # 同一 Service 的 API Pod 重复上报同一池指标,先按 job/pool 取 max 去重;
-        # job 是 Service 名,而当前 chart 的 Service 与 Deployment 同名。
-        # 队列指标分 recipe,任务量指标跨 recipe;这里只负责各指标已有的 pool/job 关联。
-        return ('(sum by (namespace,deployment) (label_replace('
-                'max by (namespace,job,pool) (%s{%s%s}), '
-                '"deployment", "$1", "job", "(.*)"))) '
-                'and on (namespace,deployment) (%s)') % (metric, PHANMOVIE_NS, extra_labels, D)
-
-    executing = pool_metric('phanmovie_pool_executing_jobs')
-    # M1 表格的积压只看 ready(真正等待 Executor 的任务),不叠加 executing。
-    # 注:与 H3 的 queued+running 口径不同——M1 正在执行的任务数量单独一列,
-    # 避免“积压一直有值”的阅读困惑;下方堆叠图仍是 ready+execute 全量在途。
-    backlog = pool_metric('phanmovie_pool_ready_jobs')
-    qs = [
-        (R, "就绪"),
-        (D, "期望"),
-        ('(%s > bool 0) + (%s >= bool %s)' % (R, R, D), "状态"),
-        # router 没有池指标,保持空白;全池无抓取时也是空白,不伪装成真实 0。
-        (executing, "正在执行"),
-        (backlog, "积压"),
-        # 直接读取各池滚动 24h Gauge(按 finished_at),不是 Counter 差值。
-        # 新指标有 pool 标签,通过 job → Deployment 对齐 msr/ti2vid;router 无此指标。
-        (pool_metric('phanmovie_pool_completed_24h', ',status="failed"'), "错误24h"),
-        ('round(sum by (namespace,deployment) (increase(label_replace('
-         'kube_pod_container_status_restarts_total{%s,pod=~".*phanmovie-m1-.*-%s"},'
-         ' "deployment", "$1", "pod", "^(.*)-%s$")[24h:1h]))) or %s'
-         % (PHANMOVIE_NS, POD_RE, POD_RE, Z), "重启24h"),
-    ]
-    tg = [{"refId": chr(65 + i), "expr": e, "legendFormat": l, "datasource": DS,
-           "format": "table", "instant": True} for i, (e, l) in enumerate(qs)]
-    ref = {lbl: "Value #" + chr(65 + i) for i, (_, lbl) in enumerate(qs)}
-    rename = dict({v: k for k, v in ref.items()}, deployment="工作负载")
-    cols = ["状态", "就绪", "期望", "正在执行", "积压", "错误24h", "重启24h"]
-    order = {"deployment": 0}
-    order.update({ref[c]: i + 1 for i, c in enumerate(cols)})
-    ov = [{"matcher": {"id": "byName", "options": n}, "properties": [{"id": "custom.width", "value": w}]}
-          for n, w in [("工作负载", 330), ("状态", 90), ("就绪", 70), ("期望", 70),
-                       ("正在执行", 90), ("积压", 80), ("错误24h", 90), ("重启24h", 90)]]
-    ov += [
-        {"matcher": {"id": "byName", "options": "状态"}, "properties": [
-            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
-            {"id": "mappings", "value": [{"type": "value", "options": {
-                "0": {"text": "DOWN", "color": "red"}, "1": {"text": "降级", "color": "orange"},
-                "2": {"text": "UP", "color": "green"}}}]},
-            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
-                {"color": "red", "value": None}, {"color": "orange", "value": 1},
-                {"color": "green", "value": 2}]}}]},
-        {"matcher": {"id": "byName", "options": "积压"}, "properties": [
-            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
-            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
-                {"color": "green", "value": None}, {"color": "orange", "value": 5},
-                {"color": "red", "value": 20}]}}]},
-        {"matcher": {"id": "byName", "options": "错误24h"}, "properties": [
-            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
-            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
-                {"color": "green", "value": None}, {"color": "orange", "value": 1},
-                {"color": "red", "value": 5}]}}]},
-        {"matcher": {"id": "byName", "options": "重启24h"}, "properties": [
-            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
-            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
-                {"color": "green", "value": None}, {"color": "orange", "value": 1},
-                {"color": "red", "value": 3}]}}]},
-    ]
-    panels.append({"type": "table", "id": nid(), "title": "当前状态", "datasource": DS,
-                   "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;"
-                                  "正在执行=execute,积压=ready(仅等待 Executor 的任务,不含执行中;与 H3 的 queued+running 口径不同),"
-                                  "均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。"
-                                  "错误24h=按 finished_at 统计的各池滚动最近 24h 失败数(含预处理失败),固定窗口,"
-                                  "不随 Grafana 时间范围变化;首次升级仅从仍保留的任务补入最近一天终态记录。"
-                                  "router 没有池级业务指标,业务列空白属正常;采集缺失时也不伪装成 0。"
-                                  "重启24h 包含 server 和 executor 容器。",
-                   "gridPos": {"h": 8, "w": 24, "x": 0, "y": _y[0]}, "targets": tg,
-                   "fieldConfig": {"defaults": {"custom": {"align": "auto"}}, "overrides": ov},
-                   "transformations": [{"id": "merge", "options": {}},
-                       {"id": "organize", "options": {"excludeByName": {"Time": True, "namespace": True},
-                                                      "renameByName": rename, "indexByName": order}}],
-                   "options": {"showHeader": True, "cellHeight": "sm",
-                               "sortBy": [{"displayName": "工作负载"}]}})
-    _y[0] += 8
-
-
 def phanmovie_supplemental_panels():
-    """保留原全局视图,但与 H3 不同口径的内容不混入主监控区。"""
+    """Phanmovie 全局视图。retained_* 会随 Retention 下降,不放进上面的吞吐图。"""
     ts("全局活跃任务(按阶段)",
        [(phanmovie_phase(p), "{{namespace}} {{phase}}") for p in ("prepare", "ready", "execute")],
        w=12, stacking=True, minv=0,
        desc="共享 PostgreSQL 中 prepare/ready/execute 的当前任务数,覆盖所有池和 recipe;"
             "同一批全局值由各 API 副本重复上报,因此按 phase 取 max,禁止按 Pod/Job 求和。"
             "某阶段没有任务时应用不输出该 series,这里借恒存在的 retained_failures 补 0;"
-            "采集全部中断时仍是 No data。done 和 purge 不属于活跃任务,不画在这里。")
+            "采集全部中断时仍是 No data。done 和 purge 不属于活跃任务,不画在这里。"
+            "只有 Phanmovie 有这组指标,H3 namespace 下是空的。")
     ts("保留任务中的失败 / 接管 / 额外重投",
        [('max by (namespace) (phanmovie_retained_failures{%s})' % PHANMOVIE_NS, "{{namespace}} 失败"),
         ('max by (namespace) (phanmovie_retained_takeovers{%s})' % PHANMOVIE_NS, "{{namespace}} 接管"),
@@ -1942,52 +1730,104 @@ def phanmovie_supplemental_panels():
                   {"matcher": {"id": "byRegexp", "options": ".* 额外重投$"},
                    "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "purple"}}]}],
        desc="都是对当前保留任务的汇总:失败数、租约接管次数、首次提交之外的额外提交次数。"
-            "任务清理后这些值会下降,因此不使用 rate/increase,也不命名为 24h 新增;下降可能只是 Retention 生效。")
+            "任务清理后这些值会下降,因此不使用 rate/increase,也不命名为 24h 新增;下降可能只是 Retention 生效。"
+            "失败告警不读这组 Gauge,见 video-serving 规则。")
     _y[0] += 8
 
 
-def build_phanmovie_m1():
+def h3_backlog_state(status, state):
+    """H3 capability × status → pool × state。空闲时用 backend_up 补 0,标签与真实 series 一致。"""
+    present = ('max by (namespace,capability,status) (h3_queue_tasks{%s,status="%s"})'
+               % (VIDEO_NS, status))
+    zero = ('label_replace(0 * max by (namespace,capability) (h3_queue_backend_up{%s}),'
+            ' "status", "%s", "", "")' % (VIDEO_NS, status))
+    renamed = ('label_replace(label_replace(((%s) or (%s)), "pool", "$1", "capability", "(.*)"),'
+               ' "state", "%s", "", "")' % (present, zero, state))
+    return 'max by (namespace,pool,state) (%s)' % renamed
+
+
+def pm_backlog_state(metric, state):
+    """Phanmovie pool × ready/execute → pool × state。同池副本已在内层 max 掉。"""
+    src = 'max by (namespace,service,pool) (%s{%s})' % (metric, VIDEO_NS)
+    renamed = 'label_replace((%s), "state", "%s", "", "")' % (src, state)
+    # 外层丢掉 service:图例只按 pool × state。一个 pool 对应一个 Service,max 不会把两个池加在一起。
+    return 'max by (namespace,pool,state) (%s)' % renamed
+
+
+def _as_series(expr, kind):
+    """给计数器查询加一个 series 文本标签,好让 or 之后共用一种图例。数值不变。"""
+    if kind == "status":
+        wrapped = 'label_replace((%s), "series", "$1", "status", "(.*)")' % expr
+    elif kind == "pool_status":
+        wrapped = 'label_join((%s), "series", " ", "pool", "status")' % expr
+    elif kind == "submitted":
+        wrapped = 'label_replace((%s), "series", "$1 submitted", "pool", "(.*)")' % expr
+    else:
+        raise ValueError(kind)
+    return 'max by (namespace, series) (%s)' % wrapped
+
+
+def build_video():
     reset()
 
     row("当前状态")
-    phanmovie_status_table()
+    video_status_table()
 
     row("任务量(随所选时间范围)")
-    phanmovie_stat("提交数", "phanmovie_pool_jobs_submitted_total", None, "blue", 0,
-                   "按 workflow_name 分池,只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。")
-    phanmovie_stat("成功数", "phanmovie_pool_jobs_finished_total", "succeeded", "green", 8,
-                   "按池统计已完成、指标标记 status=succeeded 的任务;较早提交的任务在当前区间完成也计入。")
-    phanmovie_stat("失败数", "phanmovie_pool_jobs_finished_total", "failed", "red", 16,
-                   "按池统计进入 failed 终态的任务,包含预处理失败;分池累计值跨 recipe 合并。")
+    # H3 没有单独的 submitted 计数器,提交数只有 Phanmovie。成功/失败两边都能做 $__range 差值。
+    video_stat("提交数", phanmovie_counter_delta("phanmovie_pool_jobs_submitted_total"),
+               "blue", 0,
+               "Phanmovie 按 workflow_name 分池,只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。"
+               "H3 没有对应的提交计数器,这一格只有 Phanmovie。")
+    video_stat("成功数", union(h3_range_delta("succeeded"),
+                            phanmovie_counter_delta("phanmovie_pool_jobs_finished_total", "succeeded")),
+               "green", 8,
+               "H3 为 h3_queue_tasks{status=succeeded} 的区间增量(按 capability);"
+               "Phanmovie 为 phanmovie_pool_jobs_finished_total{status=succeeded}。"
+               "较早提交、在当前区间完成的任务也计入。")
+    video_stat("失败数", union(h3_range_delta("failed"),
+                            phanmovie_counter_delta("phanmovie_pool_jobs_finished_total", "failed")),
+               "red", 16,
+               "H3 为 h3_queue_tasks{status=failed} 的区间增量(按 capability);"
+               "Phanmovie 为 phanmovie_pool_jobs_finished_total{status=failed},含预处理失败。")
     _y[0] += 4
 
     row("积压与吞吐")
-    ts("积压任务(按能力池 × 状态)",
-       [('max by (namespace,service,pool) (phanmovie_pool_ready_jobs{%s})' % PHANMOVIE_NS,
-         "{{namespace}} {{pool}} ready"),
-        ('max by (namespace,service,pool) (phanmovie_pool_executing_jobs{%s})' % PHANMOVIE_NS,
-         "{{namespace}} {{pool}} execute")],
+    # H3 capability×queued/running 与 Phanmovie pool×ready/execute 归一成 pool × state 再 or。
+    queued = union(h3_backlog_state("queued", "queued"),
+                   pm_backlog_state("phanmovie_pool_ready_jobs", "queued"))
+    running = union(h3_backlog_state("running", "running"),
+                    pm_backlog_state("phanmovie_pool_executing_jobs", "running"))
+    ts("积压任务(按池 × 状态)",
+       [(queued, "{{namespace}} {{pool}} {{state}}"),
+        (running, "{{namespace}} {{pool}} {{state}}")],
        w=8, stacking=True, minv=0,
-       desc="与 H3 的 queued/running 对齐:ready 表示等待 Executor,execute 表示正在执行,"
-            "堆叠顶端是该 recipe 的总积压(ready+execute)。同 pool + Service 的 API 副本先取 max 去重。"
-            "这里只统计当前 recipe;改变权重或 RECIPE_REVISION 后,新旧 recipe 的队列互不可见。")
-    # phanmovie_pool_jobs_finished_total 是数据库持久 Counter:同池 API 副本先 max 去重,
-    # 再 rate;Pool 内跨 recipe 合并。左轴为每 10 分钟完成数,右轴为分池历史累计。
-    PM_FINISHED = 'phanmovie_pool_jobs_finished_total{%s}' % PHANMOVIE_NS
-    PM_RATE = ('sum by (namespace,pool,status) (rate(max by (namespace,job,pool,status) '
-               '(%s)[$__rate_interval:])) * 600' % PM_FINISHED)
-    PM_TOTAL = ('sum by (namespace,pool,status) (max by (namespace,job,pool,status) '
-                '(%s))' % PM_FINISHED)
-    PM_SUBMITTED = 'phanmovie_pool_jobs_submitted_total{%s}' % PHANMOVIE_NS
-    PM_SUB_RATE = ('sum by (namespace,pool) (rate(max by (namespace,job,pool) '
-                   '(%s)[$__rate_interval:])) * 600' % PM_SUBMITTED)
-    PM_SUB_TOTAL = ('sum by (namespace,pool) (max by (namespace,job,pool) '
-                    '(%s))' % PM_SUBMITTED)
+       desc="堆叠。state=queued 是排队(H3 queued / Phanmovie ready),state=running 是正在执行"
+            "(H3 running / Phanmovie execute)。H3 的 capability 已改名为 pool,和 Phanmovie 的 pool 对齐后再 or。"
+            "H3 空闲时补 0(h3_queue_tasks 只上报实际存在的组合,不补就是 No data);"
+            "补零用每个 capability 都有的 h3_queue_backend_up。Phanmovie 没有对应的恒定 series,空闲时仍可能无数据。"
+            "这张图抬头 = 产能跟不上或有任务卡住。")
+    # 两边都是计数器,速率和累计直接 or。H3 仍按 namespace+status 加总各 capability;
+    # Phanmovie 仍按 pool。series 标签只为了共用图例,不改变数值。
+    h3_rate = ('sum by (namespace,status) (rate(max by (namespace,capability,status) '
+               '(h3_queue_tasks{%s,status=~"succeeded|failed|cancelled"})[$__rate_interval:])) * 600' % VIDEO_NS)
+    h3_total = ('sum by (namespace,status) (max by (namespace,capability,status) '
+                '(h3_queue_tasks{%s,status=~"succeeded|failed|cancelled"}))' % VIDEO_NS)
+    pm_finished = 'phanmovie_pool_jobs_finished_total{%s}' % VIDEO_NS
+    pm_rate = ('sum by (namespace,pool,status) (rate(max by (namespace,job,pool,status) '
+               '(%s)[$__rate_interval:])) * 600' % pm_finished)
+    pm_total = ('sum by (namespace,pool,status) (max by (namespace,job,pool,status) (%s))' % pm_finished)
+    pm_submitted = 'phanmovie_pool_jobs_submitted_total{%s}' % VIDEO_NS
+    pm_sub_rate = ('sum by (namespace,pool) (rate(max by (namespace,job,pool) '
+                   '(%s)[$__rate_interval:])) * 600' % pm_submitted)
+    pm_sub_total = ('sum by (namespace,pool) (max by (namespace,job,pool) (%s))' % pm_submitted)
     ts("完成量(每 10 分钟)+ 历史累计",
-       [(PM_RATE, "{{namespace}} {{pool}} {{status}}"),
-        (PM_TOTAL, "{{namespace}} {{pool}} {{status}} 累计"),
-        (PM_SUB_RATE, "{{namespace}} {{pool}} submitted"),
-        (PM_SUB_TOTAL, "{{namespace}} {{pool}} submitted 累计")],
+       [(union(_as_series(h3_rate, "status"),
+               _as_series(pm_rate, "pool_status"),
+               _as_series(pm_sub_rate, "submitted")), "{{namespace}} {{series}}"),
+        (union(_as_series(h3_total, "status"),
+               _as_series(pm_total, "pool_status"),
+               _as_series(pm_sub_total, "submitted")), "{{namespace}} {{series}} 累计")],
        unit="short", w=8, x=8, minv=0, interval="10m", legend_calcs=LEGEND_CALCS,
        overrides=[{"matcher": {"id": "byRegexp", "options": ".* 累计$"},
                    "properties": [{"id": "custom.axisPlacement", "value": "right"},
@@ -1996,68 +1836,91 @@ def build_phanmovie_m1():
                                    "value": {"fill": "dash", "dash": [8, 8]}}]}] +
                  [{"matcher": {"id": "byRegexp", "options": p},
                    "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
-                  for p, c in [(".* succeeded$", "green"), (".* succeeded 累计$", "semi-dark-green"),
-                               (".* failed$", "red"), (".* failed 累计$", "orange"),
-                               (".* submitted$", "#5794F2"), (".* submitted 累计$", "#705DA0")]],
-       desc="实线(左轴)=各池每 10 分钟任务量:succeeded/failed 是进入终态的任务数(包含预处理失败),"
-            "submitted 是成功受理写入数据库的任务数;蓝/紫色专门表示 submitted,内部重试不重复计数。"
-            "窗口为 $__rate_interval,最小步长 10 分钟,因此每点约表示 10 分钟任务量。"
-            "虚线(右轴)=各 Counter 对应的分池累计值,从数据库分池指标升级时开始,升级前历史不回填,"
-            "Pod 重启和任务 Retention 清理不会扣减。取消/purge 不属于 finished,不计入成功/失败线。")
-    ts("最老任务年龄(全局 ready)",
-       [('max by (namespace) (phanmovie_oldest_ready_seconds{%s})' % PHANMOVIE_NS,
-         "{{namespace}} 最老 ready")],
+                  for p, c in [(".* succeeded$", "green"),
+                               (".* succeeded 累计$", "semi-dark-green"),
+                               (".* failed$", "red"),
+                               (".* failed 累计$", "orange"),
+                               (".* cancelled$", "purple"),
+                               (".* cancelled 累计$", "semi-dark-purple"),
+                               (".* submitted$", "#5794F2"),
+                               (".* submitted 累计$", "#705DA0")]],
+       desc="实线(左轴)= 每 10 分钟进入终态的任务数,外加 Phanmovie 的 submitted(成功受理写入数据库的任务,蓝/紫色)。"
+            "H3 来自 h3_queue_tasks{status=succeeded|failed|cancelled},各 capability 加总成每个 namespace 一条;"
+            "Phanmovie 来自 phanmovie_pool_jobs_finished_total,按 pool 分开。两边都是累计计数器,直接 or。"
+            "虚线(右轴)= 对应的历史累计。H3 的累计含建库以来的终态;Phanmovie 从分池指标写入数据库起算,升级前不回填,"
+            "Pod 重启和 Retention 不会扣减。取消只在 H3 上有。submitted 只有 Phanmovie。\n\n"
+            "窗口 $__rate_interval,最小步长 10 分钟。颜色按图例后缀匹配(.* succeeded$),"
+            "不能按 succeeded 这个全名匹配:图例带 namespace(以及 Phanmovie 的 pool)。")
+    ts("最老任务年龄",
+       [(union('max by (namespace) (h3_queue_oldest_queued_age_seconds{%s})' % VIDEO_NS,
+               'max by (namespace) (phanmovie_oldest_ready_seconds{%s})' % VIDEO_NS),
+         "{{namespace}} 最老排队"),
+        ('max by (namespace) (h3_queue_oldest_running_age_seconds{%s})' % VIDEO_NS,
+         "{{namespace}} 最老运行中")],
        unit="s", w=8, x=16, minv=0,
-       desc="对应 H3 的最老排队年龄,但这里是共享 DB 所有 recipe 的全局 ready 任务年龄,不是单池指标。"
-            "没有 ready 任务时应用上报 0;0 也可能表示任务刚进入 ready。当前没有最老 execute 年龄指标。")
+       desc="排队那条是两边的 or:H3 的最老 queued,Phanmovie 的最老 ready(全局,不是单池)。"
+            "运行中那条只有 H3(h3_queue_oldest_running_age_seconds);Phanmovie 没有 execute 年龄指标。"
+            "H3 在没有排队/运行中任务时不上报,空闲是 No data,这里故意不补 0:0 表示「有任务、刚进来」。"
+            "Phanmovie 没有 ready 任务时应用上报 0,0 也可能是任务刚进入 ready。")
     _y[0] += 8
 
     row("运行与健康")
-    ts("Executor 管辖 GPU 状态(非利用率)",
-       [('max by (namespace,service,state) (phanmovie_gpus{%s})' % PHANMOVIE_NS,
-         "{{service}} {{state}}")], w=8, stacking=True, minv=0,
+    ts("H3 各副本正在执行的任务",
+       [('sum by (h3_instance) (h3_queue_running_on_instance{%s})' % VIDEO_NS, "{{h3_instance}}")],
+       w=12,
+       desc="H3 每个副本手上正在跑的任务数(单副本最多 1)。Phanmovie 没有对应指标,选中 Phanmovie 的 namespace 时这张图是空的。")
+    ts("Phanmovie Executor 管辖 GPU 状态(非利用率)",
+       [('max by (namespace,service,state) (phanmovie_gpus{%s})' % VIDEO_NS, "{{service}} {{state}}")],
+       w=12, x=12, stacking=True, minv=0,
        overrides=[{"matcher": {"id": "byRegexp", "options": ".* idle$"},
                    "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
                   {"matcher": {"id": "byRegexp", "options": ".* busy$"},
                    "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]},
                   {"matcher": {"id": "byRegexp", "options": ".* dead$"},
                    "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]}],
-       desc="现有指标没有每 Executor Pod 的任务数,因此这里不伪造 H3 的各副本任务面板。"
-            "按 Service 区分池,同池 API 副本先取 max 去重。busy/idle 表示 Executor 是否正忙,"
-            "dead 表示心跳超过 30s 或未就绪;一个 Executor 忙时其两张卡都计为 busy。这里不是 DCGM 硬件利用率。")
+       desc="Phanmovie 没有每 Executor Pod 的任务数,所以这里不是 H3 那种各副本任务图。"
+            "按 Service 区分池,同池 API 副本先取 max。busy/idle 表示 Executor 是否正忙,"
+            "dead 表示心跳超过 30s 或未就绪;一个 Executor 忙时其两张卡都计为 busy。不是 DCGM 利用率。"
+            "H3 没有这组指标,选中 H3 的 namespace 时这张图是空的。")
+    _y[0] += 8
     ts("副本数(期望 / 就绪)",
-       [('kube_deployment_status_replicas{%s,%s}' % (PHANMOVIE_NS, PHANMOVIE_DEPLOY), "{{deployment}} 期望"),
-        ('kube_deployment_status_replicas_ready{%s,%s}' % (PHANMOVIE_NS, PHANMOVIE_DEPLOY), "{{deployment}} 就绪")],
-       w=8, x=8, minv=0,
-       desc="来自 kube-state-metrics。就绪 < 期望 = 正在滚动或有副本未就绪;Pod 包含 server 和 executor 两个容器,"
-            "任一容器未就绪都不会计入。滚动更新 maxSurge 时就绪数可能短暂高于期望。")
-    ts("异常(任务 / Executor)",
-       [('max by (namespace) (phanmovie_expired_execution_leases{%s})' % PHANMOVIE_NS,
-         "{{namespace}} 等待接管(过期租约)"),
+       [('kube_deployment_status_replicas{%s,%s}' % (VIDEO_NS, VIDEO_DEPLOY), "{{deployment}} 期望"),
+        ('kube_deployment_status_replicas_ready{%s,%s}' % (VIDEO_NS, VIDEO_DEPLOY), "{{deployment}} 就绪")],
+       w=12, minv=0,
+       desc="kube-state-metrics。Deployment 名同时匹配 minimax-h3 和 phanmovie-m1。"
+            "就绪 < 期望 = 正在滚动或有副本未就绪。H3 的 sglang 容器、Phanmovie 的 server/executor 任一未就绪都不会计入。"
+            "滚动更新 maxSurge 时就绪数可能短暂高于期望。")
+    ts("异常(任务 / 后端)",
+       [(union('max by (namespace) (h3_queue_waiting_takeover{%s})' % VIDEO_NS,
+               'max by (namespace) (phanmovie_expired_execution_leases{%s})' % VIDEO_NS),
+         "{{namespace}} 等待接管"),
+        ('max by (namespace) (h3_queue_backend_unavailable{%s})' % VIDEO_NS, "{{namespace}} 与 SGLang 失联"),
         ('sum by (namespace,state) (max by (namespace,service,state) '
-         '(phanmovie_gpus{%s,state="dead"}))' % PHANMOVIE_NS,
-         "{{namespace}} 失联/未就绪 GPU")],
-       w=8, x=16, minv=0,
-       desc="等待接管=共享 DB 中 phase=execute 且 lease 已过期的当前任务数,持续大于 0 才需要排查。"
-            "失联/未就绪 GPU=各 Service 的 dead GPU 先去重再跨池求和;dead 表示心跳超过 30s 或 Executor 未就绪。"
-            "保留任务中的历史接管次数不在此图,避免把历史累计值误读成当前异常。")
+         '(phanmovie_gpus{%s,state="dead"}))' % VIDEO_NS, "{{namespace}} 失联/未就绪 GPU")],
+       w=12, x=12, minv=0,
+       desc="等待接管是一条线:H3 的 waiting_takeover(租约过期/为空)与 Phanmovie 的 expired_execution_leases"
+            "(phase=execute 且 lease 已过期)是同一件事,or 在一起,持续大于 0 才要查。"
+            "与 SGLang 失联只有 H3:running 但连不上后端、仍在租约内重试。"
+            "失联/未就绪 GPU 只有 Phanmovie:各 Service 的 dead GPU 先去重再跨池求和,心跳超过 30s 或 Executor 未就绪。"
+            "保留任务里的历史接管次数不在这张图里。")
     _y[0] += 8
 
-    collapsed_row("补充:共享 DB 全局指标(非 H3 同口径)", phanmovie_supplemental_panels)
+    collapsed_row("补充:Phanmovie 共享 DB 全局指标", phanmovie_supplemental_panels)
 
-    return {"uid": "phanmovie-m1-video", "title": "Phanmovie M1 视频生成",
-            "tags": ["phanmovie", "video", "m1"], "timezone": "browser", "schemaVersion": 42,
-            "refresh": "30s", "time": {"from": "now-6h", "to": "now"}, "graphTooltip": 2,
-            "templating": {"list": [VAR_PHANMOVIE_NS]}, "panels": panels}
+    return {"uid": "h3-video", "title": "视频生成", "tags": ["video", "h3", "phanmovie"],
+            "timezone": "browser", "schemaVersion": 42, "refresh": "30s",
+            "time": {"from": "now-6h", "to": "now"},
+            "graphTooltip": 2,
+            "templating": {"list": [VAR_VIDEO_NS]}, "panels": panels}
 
 
 # 参数名 -> (生成函数, 快照文件名)。文件名是 kustomization.yaml 里引用的名字,改名要两边一起改。
+# video 写到 video/,不进上一级 kustomization;ConfigMap 名仍是 grafana-dashboard-h3。
 TARGETS = {
     "main": (build_main, "llm-obs-dashboard.json"),
     "health": (build_health, "llm-health-dashboard.json"),
     "gpu": (build_gpu, "llm-gpu-dashboard.json"),
-    "h3": (build_h3, "h3-dashboard.json"),
-    "phanmovie-m1": (build_phanmovie_m1, "phanmovie-m1-dashboard.json"),
+    "video": (build_video, "video/h3-dashboard.json"),
 }
 
 
@@ -2086,6 +1949,7 @@ if __name__ == "__main__":
             d = TARGETS[n][0]()
             check_table_overrides(d)
             path = os.path.join(args.out_dir, TARGETS[n][1])
+            os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(d, f, ensure_ascii=False, indent=2)   # 格式固定:改格式会让快照 diff 整片变动
             print("wrote %s  uid=%s panels=%d" % (path, d.get("uid"), len(d.get("panels", []))), file=sys.stderr)

@@ -18,8 +18,7 @@ stack's own dashboards; every panel reads the in-cluster Prometheus
 | `llm-health-dashboard.json` | snapshot of `build_dash.py health`, uid `llm-health` -- service health overview, the landing page for a cluster |
 | `llm-obs-dashboard.json` | snapshot of `build_dash.py main`, uid `llm-obs-bodylog` -- LLM inference performance |
 | `llm-gpu-dashboard.json` | snapshot of `build_dash.py gpu`, uid `llm-gpu` -- GPU hardware |
-| `h3-dashboard.json` | snapshot of `build_dash.py h3`, uid `h3-video` -- H3 video generation, only for clusters running minimax-h3 |
-| `phanmovie-m1-dashboard.json` | snapshot of `build_dash.py phanmovie-m1`, uid `phanmovie-m1-video` -- Phanmovie M1 jobs, pools, executor GPUs and health |
+| `video/h3-dashboard.json` | snapshot of `build_dash.py video`, uid `h3-video`, title 视频生成 -- H3 and Phanmovie M1 on one dashboard. Opt-in; not in the parent kustomization |
 
 Every dashboard hard-codes its datasource to uid `prometheus`
 (kube-prometheus-stack's default datasource), so a cluster importing them must
@@ -69,7 +68,7 @@ delete the copy.
 ```bash
 cd observability/prom-stack
 # 1. edit dashboards/build_dash.py
-make dashboards-gen     # 2. regenerate the JSON (= python3 ./dashboards/build_dash.py, all five by default)
+make dashboards-gen     # 2. regenerate the JSON (= python3 ./dashboards/build_dash.py, all four by default)
 # 3. check it (optional; the tools live in llm-monitor's grafana/, see below)
 # 4. commit build_dash.py and the JSON together, and merge to master
 make dashboards-diff    # 5. on each cluster's jump host: which CMs would change
@@ -78,9 +77,10 @@ make dashboards         #    apply -- live in about 5 seconds
 
 `build_dash.py`:
 
-- `python3 build_dash.py` -- generate all five JSON files next to the script;
+- `python3 build_dash.py` -- generate all four JSON files. `video` is written
+  to `video/h3-dashboard.json`; `main`, `health` and `gpu` stay next to the script;
 - `python3 build_dash.py health gpu` -- only the ones named (`main`, `health`,
-  `gpu`, `h3`, `phanmovie-m1`; an unknown name is an error);
+  `gpu`, `video`; an unknown name is an error);
 - `python3 build_dash.py --stdout main` -- print the Grafana API POST body
   (`{"dashboard":…,"overwrite":true}`) and write no file, for a cluster still
   importing through the API rather than through ConfigMaps.
@@ -124,7 +124,9 @@ Behaviour, measured 2026-09-15:
   API import.
 - **Deleting the ConfigMap deletes the dashboard** (the provider sets
   `disableDeletion: false`), including one that had been imported through the
-  API. Do not delete these ConfigMaps by hand.
+  API. Do not delete the LLM ConfigMaps from this directory by hand. The
+  one-off deletes for the old video objects are below; `apply` does not prune
+  them.
 - Use server-side apply: a client-side apply stores the whole ConfigMap again in
   the `last-applied-configuration` annotation, and annotations are capped at
   256KiB in total.
@@ -141,28 +143,83 @@ Also:
   save provisioned dashboard` for a provisioned dashboard. After a
   kube-prometheus-stack upgrade, any dashboard whose content changed returns to
   the root.
-- `h3-dashboard.json` only has data on a cluster running minimax-h3; elsewhere
-  that dashboard is empty.
-- `phanmovie-m1-dashboard.json` reads the `phanmovie_*` application metrics plus
-  kube-state-metrics. Its primary layout follows H3 (`当前状态` / `积压与吞吐` /
-  `运行与健康`). The status table's `积压` column counts only `ready` (jobs
-  waiting for an Executor, unlike H3's `queued + running`; executing jobs get
-  their own column), while the stacked backlog chart still shows
-  `ready + execute`. Shared samples are deduplicated with `max` before any
-  cross-pool sum. `retained_*` values remain
-  in a collapsed row because they are retention-window gauges. The central
-  `完成量(每 10 分钟)+ 历史累计` chart uses the persistent per-pool finished
-  and submitted Counters: rate lines use the left axis, cumulative lines the
-  right. Submitted rate/cumulative lines are blue/purple, distinct from green
-  successes and red failures. Their history starts at DB migration. The
-  `任务量(随所选时间范围)` row has per-pool Instant Stat panels for submitted,
-  succeeded and failed jobs, using
-  `phanmovie_pool_jobs_{submitted,finished}_total` at both ends of `$__range`.
-  The table's `错误24h` uses `phanmovie_pool_completed_24h{status="failed"}`:
-  a fixed rolling 24h gauge by `finished_at`, independent of the selected range.
-  Cumulative counters start at DB migration; 24h history is backfilled only from
-  terminal records still retained at that migration. Router cells stay blank
-  because it exposes no per-pool application metrics.
+## Video dashboard and alerts (opt-in)
+
+H3 and Phanmovie M1 share one dashboard, `video/h3-dashboard.json` (uid
+`h3-video`, title 视频生成), and one PrometheusRule, `alerts/video/video-serving.yaml`
+(object name `lvm-serving-rules`, group `video-serving.rules`). They are not
+installed by `make dashboards` or `make rules`.
+
+`environments/default.yaml` sets `enabled.videoObservability: false`. No
+environment file in this repo turns it on. A cluster that runs either workload
+sets the flag to true in its own environment file. The kube-prometheus-stack
+postsync hooks behind that flag are:
+
+- `kubectl apply -f observability/prom-stack/alerts/video/`
+- `kubectl apply --server-side --field-manager=inference-stack-k8s -k observability/prom-stack/dashboards/video/`
+
+`kubectl apply -f observability/prom-stack/alerts/` is not recursive, and
+`dashboards/kustomization.yaml` does not list `video/`, so the default
+`llmAlerts` / `llmDashboards` hooks leave this directory alone. `video/kustomization.yaml`
+keeps the ConfigMap name `grafana-dashboard-h3` so an opt-in cluster updates
+the existing H3 dashboard in place. The same `--field-manager=inference-stack-k8s`
+is used by `make dashboards` and by the hook, so the two apply paths do not
+fight over field ownership.
+
+```bash
+cd observability/prom-stack
+make video-dashboards-diff
+make video-dashboards-dry
+make video-dashboards          # kubectl apply --server-side -k ./dashboards/video/
+make video-rules-dry
+make video-rules               # kubectl apply -f ./alerts/video/
+```
+
+The namespace variable is the union of the H3 server Deployments and the
+Phanmovie two-stage Deployments. The status table is one row per Deployment,
+seven columns, each column the H3 query or the Phanmovie query. `积压` is
+queued (H3) or ready (Phanmovie) only; 正在执行 is its own column. The stacked
+backlog chart renames H3 `capability` × queued/running and Phanmovie `pool` ×
+ready/execute onto `pool` and `state=queued|running`, then ors them. Finished
+counters are ored as-is (`h3_queue_tasks` summed per status, Phanmovie per
+pool). The oldest-task chart's queued line is both services; the running line
+is H3 only. Colour overrides on 完成量 match `.* succeeded$` (and the other
+status suffixes), not the bare name `succeeded`, because the legend is
+`{{namespace}} {{series}}`.
+
+`retained_*` stays in the collapsed Phanmovie row. It is a retention-window
+gauge and is not what the failure alert reads. The failure alert uses
+`phanmovie_pool_jobs_finished_total{status="failed"}`, the same new-failures
+delta as H3. Pod-restart rules stay in `alerts/llm-serving.yaml` and are not
+gated by this flag; their namespace regex includes `phanmovie-m1`.
+
+`kubectl apply` does not prune. Clusters that already have the old objects
+need a one-off delete:
+
+- Every cluster that has `grafana-dashboard-phanmovie-m1`: delete that
+  ConfigMap. The merged dashboard replaces it. If it is left, Grafana keeps
+  showing the stale Phanmovie dashboard.
+- Clusters that do not want video observability and already have the old
+  objects: also delete `grafana-dashboard-h3` and PrometheusRule
+  `lvm-serving-rules`. Turning the flag off does not remove them.
+- Clusters that want video observability: set `enabled.videoObservability: true`
+  and apply. The kept names update `grafana-dashboard-h3` and
+  `lvm-serving-rules` in place. Still delete `grafana-dashboard-phanmovie-m1`.
+- A cluster that keeps the old `lvm-serving-rules` keeps
+  `PhanmovieRetainedFailuresIncreased` until the merged rules are applied
+  (`make video-rules`, or helmfile apply with `enabled.videoObservability: true`),
+  which replaces `lvm-serving-rules` in place because the object name is
+  unchanged. `lvm-serving.yaml` left the default `llmAlerts` path, so a cluster
+  that runs H3 / Phanmovie must set `enabled.videoObservability: true` in its
+  own environment file (not in this repo) before the next helmfile apply or
+  reinstall, or it gets no new video rules.
+
+```bash
+kubectl -n monitoring delete configmap grafana-dashboard-phanmovie-m1
+# only where video observability should be absent:
+kubectl -n monitoring delete configmap grafana-dashboard-h3
+kubectl -n monitoring delete prometheusrule lvm-serving-rules
+```
 
 ## The `service` label has two spellings (read before editing a panel)
 
