@@ -62,7 +62,13 @@ Applications move to it by changing their connection host to `cnpg-pooler-rw`.
 Model releases are applied only when `MODELS=<file>` is passed, so `make helm-apply
 ENV=<env>` leaves running models on the engine chart they were installed with.
 The new engine charts (sglang 1.0.1, vllm 0.9.13) take effect when a model is
-redeployed.
+redeployed. Two things to check in a model's values before that:
+
+- **sglang:** `hangWatcher.config.goneSec` (new, default 1800 s) must be above
+  `hangWatcher.config.stallSec`, or the chart refuses to render. A release that
+  raised `stallSec` to 1800 or more raises `goneSec` with it.
+- **vllm on arm64 nodes:** the chart's hang-watcher 0.1.27 image holds an amd64
+  binary; set `hangWatcher.image.tag: 0.1.29`.
 
 ### 6. Check
 

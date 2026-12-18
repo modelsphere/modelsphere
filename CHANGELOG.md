@@ -20,8 +20,9 @@ that need them.
   A model served on, say, H100, Ascend 910B and RTX 6000D used to be three
   services with three names and three addresses. A `ModelFleet` now joins them
   into one model behind the Higress `/v1` entry; llm-slo-decision-gen writes the
-  traffic split between the members, and a member can be switched off by hand. Engines request the accelerator their hardware
-  actually exposes (`model.gpuResource`), swiss derives that resource and the node
+  traffic split between the members, and a member can be switched off by hand.
+  Engines request the accelerator their hardware actually exposes
+  (`model.gpuResource`), swiss derives that resource and the node
   affinity from the catalog variant, and the console's Model Serving page manages
   the fleets. Pieces: autoconfig 0.5 (ModelFleet), Higress entry (#90),
   llm-slo-decision-gen 0.9 (traffic split), console-inference-fleets, sglang/vllm
@@ -35,7 +36,8 @@ that need them.
 - arm64 offline bundles, and deploying from the console with no access to GitHub
   (model catalog and engine charts served from the bundle) (#77).
 - A PgBouncer Pooler (`cnpg-pooler-rw`) in front of the shared PostgreSQL cluster,
-  installed by default (#104, #110).
+  now step 4 of the documented CloudNativePG install (`make pooler` in
+  `middleware/cloudnative-pg/`); it is not part of `helm-apply` (#104, #110).
 - `make helm-crds`, run by `make helm-bootstrap`: applies the CRDs every enabled
   chart carries, which helm does not update on upgrade (#115, #119).
 - Dashboards: router, prefill and decode replicas of PD services on the health page
@@ -43,7 +45,9 @@ that need them.
 - An end-to-end test of the stack on kind, run on every pull request, with and
   without kube-proxy (#30).
 
-New in the components, by the version this release installs:
+New in the components. Versions in this list are the components' own (image)
+versions; the table under Changed lists the chart versions `environments/default.yaml`
+pins, which differ for llmscaleoperator, bodylog-exporter and llm-slo-decision-gen:
 
 - **autoconfig 0.5.2** (from 0.4.0): `ModelFleet`, with a per-member kill switch
   and an even split when no traffic policy is set; `APIConsumer`, one object per
@@ -99,24 +103,28 @@ New in the components, by the version this release installs:
   - **cache-aware router 0.6.6** (from v0.6.4): published for linux/arm64.
   - The sglang PD router runs on [smg](https://github.com/lightseekorg/smg) 1.14.0.
 - Published for linux/arm64: openresty, bodylog, bodylog-exporter, autoconfig and
-  the cache-aware router, so the stack installs on arm64 nodes.
+  the cache-aware router, so the stack installs on arm64 nodes. The engine
+  sidecar hang-watcher is arm64-clean from 0.1.28: the sglang chart carries
+  0.1.29, but the vllm chart still carries 0.1.27, whose arm64 image holds an
+  amd64 binary -- on arm64 nodes, set `hangWatcher.image.tag: 0.1.29` for vllm
+  releases.
 - Upstream: [lws v0.11.1](https://github.com/kubernetes-sigs/lws/releases/tag/v0.11.1)
   (from v0.9.0; its chart adds CRDs, see the upgrade guide), and
   [higress-core 2.2.6](https://github.com/alibaba/higress/releases).
 
 ### Changed
 
-- Component versions, pinned in `environments/default.yaml`:
+- Component chart versions, pinned in `environments/default.yaml`:
 
   | Component | 0.1.0 | 0.2.0 |
   |---|---|---|
   | autoconfig | 0.4.0 | 0.5.2 |
   | bodylog | 0.1.13 | 0.1.19 |
-  | bodylog-exporter | 0.3.1 | 0.3.8 |
+  | bodylog-exporter (app 0.2.7 → 0.2.15) | 0.3.1 | 0.3.8 |
   | bodylog-victorialogs | 0.1.0 | 0.1.1 |
   | console | 0.1.2 | 0.3.3 |
-  | llmscaleoperator | 0.3.0 | 0.5.2 |
-  | llm-slo-decision-gen | 0.3.1 | 0.5.0 |
+  | llmscaleoperator (app 0.4.0 → 0.5.2) | 0.3.0 | 0.5.2 |
+  | llm-slo chart (decision-gen 0.1.0 → 0.9.0) | 0.3.1 | 0.5.0 |
   | llm-slo-api | 0.2.0 | 0.3.0 |
   | lws | v0.9.0 | v0.11.1 |
   | openresty | 0.1.20 | 0.1.28 |
