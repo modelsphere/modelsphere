@@ -241,6 +241,32 @@ on; a cluster that already has its own comments them down to `false`.
 
 ### On a cluster you already have
 
+**`enabled: false` uninstalls.** The keys under `enabled:` say what this repo
+manages, and helmfile removes a release that is marked not-installed. On a
+cluster that already runs some of these components -- including one installed
+from this repo earlier -- the first apply with a fresh environment file deletes
+every component the file turns off. `environments/default.yaml`, which every
+environment loads first, has `cilium: false`, so a cluster whose CNI came from
+here loses it and stops being able to start pods.
+
+Take an inventory first and write the environment file to match:
+
+```bash
+helm ls -A                                               # what the cluster runs
+grep -oE '^  - name: [a-z0-9-]+' helmfile.yaml.gotmpl    # what this repo manages
+make helm-diff ENV=<env>                                 # and read the removals
+```
+
+A component the cluster has and this repo should not touch has no `enabled` key
+for it -- leave it out of the helmfile's reach, or set the key true and let the
+repo own it from now on.
+
+**Upgrading a stack that is already installed** also needs `make helm-bootstrap`
+(or `make helm-crds`) first: helm installs a chart's `crds/` only on the first
+install, so a chart that gained a CRD since the installed version cannot even be
+rendered, and one such release ends the whole run.
+
+
 A cluster with its own CNI, its own GPU device plugin, its own scheduler and
 storage needs **only the inference modules** -- the routing layer, the autoscaler
 and the engines. Everything else in the table below is turned off, which is one

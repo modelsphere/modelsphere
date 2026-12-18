@@ -1,5 +1,5 @@
 .PHONY: help setup-k8s-online setup-k8s-offline setup-disk setup-mirror setup-offline-node audit-gpu gpu-prep setup-all \
-        helm-deps helm-bootstrap helm-diff helm-apply helm-template helm-list helm-status \
+        helm-deps helm-bootstrap helm-crds helm-diff helm-apply helm-template helm-list helm-status \
         helm-apply-infra helm-apply-product helm-destroy-product \
         offline-bundle offline-load setup-test-e2e-kind test-e2e-kind cleanup-test-e2e-kind \
 
@@ -59,7 +59,8 @@ help:
 	@echo ""
 	@echo "Cluster add-ons (helmfile, see docs/helmfile-deploy.md):"
 	@echo "  make helm-deps          - Install the helm plugins helmfile needs (once per machine)"
-	@echo "  make helm-bootstrap     - Gateway API CRDs + PriorityClasses (kubectl, run before helm-apply)"
+	@echo "  make helm-bootstrap     - Gateway API CRDs + PriorityClasses + chart CRDs (run before helm-apply)"
+	@echo "  make helm-crds          - Apply the console chart's crds/; part of helm-bootstrap, and what an upgrade needs"
 	@echo "  make helm-diff          - Show what helm-apply would change"
 	@echo "  make helm-apply         - Converge the cluster onto helmfile.yaml.gotmpl"
 	@echo "  make helm-template      - Render every chart locally, no cluster needed"
@@ -183,17 +184,48 @@ helm-deps:
 helm-bootstrap:
 	kubectl apply -f gateway-api/standard-install.yaml
 	kubectl apply -f scheduler/priority-classes.yaml
+	@$(MAKE) --no-print-directory helm-crds
 
+# The CRDs our charts carry in crds/, applied before anything renders against
+# them. helm installs crds/ on the first install and never again, so upgrading a
+# chart that gained one leaves the cluster without it. Two of ours already carry
+# a presync hook that refuses such an upgrade and tells the operator to apply
+# the CRDs by hand -- console (ReverseProxy, RoleTemplate, Plugin) and autoconfig
+# (ModelFleet, APIConsumer). This does that part, so the run can simply proceed.
+#
+# It is a step of its own, and part of helm-bootstrap, because a presync hook is
+# too late: `helmfile apply` renders and diffs every release before it runs any
+# hook, and a chart whose own CR has no CRD cannot be rendered -- the console's
+# upgrade dies there, before its hook can say why.
+#
+# Safe to repeat; applying a CRD that is already current changes nothing. The
+# chart reference comes from helmfile, so an offline install reads the same
+# local .tgz the release does. Upstream charts are left alone: they ship their
+# CRDs on their own terms.
+#
+# A chart of ours that gains a CRD goes in this list, next to its check hook.
+CRD_RELEASES ?= console autoconfig
+
+helm-crds:
+	@for r in $(CRD_RELEASES); do \
+	  b=$$(helmfile $(HELMFILE_ARGS) -l name=$$r build 2>/dev/null); \
+	  ref=$$(printf '%s\n' "$$b" | awk '/^ *chart: /{print $$2; exit}'); \
+	  ver=$$(printf '%s\n' "$$b" | awk '/^ *version: /{gsub(/"/, "", $$2); print $$2; exit}'); \
+	  if [ -z "$$ref" ]; then echo "helm-crds: $$r is not in this environment, skipping"; \
+	  else echo "helm-crds: $$r ($$ref)"; sh script/apply-crds.sh "$$ref" "$$ver"; fi; \
+	done
+
+# --skip-diff-on-install on both targets below: a diff renders each release
+# against the API as it is when the run starts, so a chart that references a CRD
+# another release in the same run creates cannot render -- and one such release
+# ends the whole run, so nothing is shown and nothing is applied. Skipping the
+# diff for releases that are NOT yet installed costs nothing (a new release's
+# diff is "all of it") and is what makes the first run on a fresh cluster work
+# with the same command as every later one. Releases already installed are still
+# diffed, which is the part anyone reading a diff is looking for.
 helm-diff:
-	helmfile $(HELMFILE_ARGS) diff
+	helmfile $(HELMFILE_ARGS) diff --skip-diff-on-install
 
-# --skip-diff-on-install always: helm-diff renders each release against the API
-# as it is when the run starts, so a chart that references a CRD another release
-# in the same run creates cannot render, and the apply stops before installing
-# anything. Skipping the diff for releases that are NOT yet installed costs
-# nothing -- a new release's diff is "all of it" -- and it is what makes the
-# first run on a fresh cluster work with the same command as every later one.
-# Releases already installed are still diffed.
 helm-apply:
 	helmfile $(HELMFILE_ARGS) apply --skip-diff-on-install
 

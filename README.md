@@ -50,8 +50,16 @@ cp environments/private.yaml.example environments/mycluster.yaml   # edit it,
 #        values:
 #          - environments/default.yaml
 #          - environments/mycluster.yaml
+make helm-bootstrap                 # CRDs and PriorityClasses that must exist first
 make helm-apply ENV=mycluster
 ```
+
+> **On a cluster that is not empty, read `enabled:` before you apply.**
+> `enabled.<component>: false` does not mean "leave it alone", it means
+> **uninstall it**, and the example file turns most components off. On a cluster
+> whose CNI came from here, `cilium: false` removes the CNI. Run `helm ls -A`
+> first and set every key to match what the cluster already runs. See
+> [`docs/install.md`](docs/install.md#on-a-cluster-you-already-have).
 
 ### **Step 2: deploy a model**
 
