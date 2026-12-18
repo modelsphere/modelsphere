@@ -8,10 +8,11 @@
 set -eu
 tag=$1 version_file=$2 changelog=$3
 
-case "$tag" in
-  v[0-9]*.[0-9]*.[0-9]*) ;;
-  *) echo "release_notes: '$tag' is not a vX.Y.Z tag" >&2; exit 1 ;;
-esac
+# A regex, not a glob: a glob's * would let v1x.2.3 and v1.2.3.4 through.
+if ! printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+  echo "release_notes: '$tag' is not a vX.Y.Z[-pre] tag" >&2
+  exit 1
+fi
 version=${tag#v}
 
 file_version=$(tr -d '[:space:]' < "$version_file")
