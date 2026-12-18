@@ -210,15 +210,17 @@ helm-bootstrap:
 # Safe to repeat; applying a CRD that is already current changes nothing. Chart
 # references come from helmfile, so an offline install reads the same local .tgz
 # the releases do. CRD_RELEASES narrows it to charts matching those words.
+#
+# Only releases helmfile reports as installed: a disabled one is not going to
+# be applied, and its chart may not even be fetchable -- alert-webhook is in
+# the helmfile at a version the repo index does not carry.
 helm-crds:
-	@sel='$(CRD_RELEASES)'; \
-	helmfile $(HELMFILE_ARGS) build 2>/dev/null \
-	| awk '/^ *- chart: /{r=$$3} r!="" && /^ *version: /{gsub(/"/, "", $$2); print r "|" $$2; r=""}' \
+	@helmfile $(HELMFILE_ARGS) list --output json 2>/dev/null \
+	| python3 -c 'import json,sys; [print(r["chart"], r["version"]) for r in json.load(sys.stdin) if r.get("installed")]' \
 	| sort -u \
-	| while IFS='|' read -r ref ver; do \
-	    [ -n "$$ref" ] || continue; \
-	    if [ -n "$$sel" ]; then \
-	      hit=0; for n in $$sel; do case "$$ref" in *"$$n"*) hit=1 ;; esac; done; \
+	| while read -r ref ver; do \
+	    if [ -n "$(CRD_RELEASES)" ]; then \
+	      hit=0; for n in $(CRD_RELEASES); do case "$$ref" in *"$$n"*) hit=1 ;; esac; done; \
 	      [ "$$hit" = 1 ] || continue; \
 	    fi; \
 	    echo "helm-crds: $$ref $$ver"; \
