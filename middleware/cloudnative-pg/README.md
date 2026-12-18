@@ -232,12 +232,28 @@ per-role cap counted across both PgBouncer instances, PostgreSQL's
 `ALTER ROLE ... CONNECTION LIMIT n` works as a backstop — but logins over it are refused,
 not queued, so it is not the primary limit.
 
-`max_connections` was raised from the default 100 to 500 together with the instance memory
-(limit 2Gi -> 4Gi, request 1Gi -> 2Gi). Measured: 450 open backends added ~600 MB (~1.3 MB
-each; 2-3 MB each for a real application's warm backends), so 500 connections is up to
-~1.5 GB on top of shared buffers, ~2.2 GB worst case with work_mem and autovacuum. Applying
-that change restarts PostgreSQL (replicas first, then a switchover of the primary; measured
-write gap 8.7 s).
+`max_connections` was raised from the default 100 to 500. Measured: 450 open backends added
+~600 MB (~1.3 MB each; 2-3 MB each for a real application's warm backends), so 500 connections
+is up to ~1.5 GB of backend memory.
+
+Instance sizing is 2 CPU requested with an 8 CPU limit, and **16Gi of memory both requested and
+limited**, with `shared_buffers` 4GB, `effective_cache_size` 12GB, `work_mem` 8MB and
+`maintenance_work_mem` 512MB. The earlier 2 CPU / 4Gi with the stock 128 MB `shared_buffers` fit
+the connection count but cached almost nothing, and two cores would throttle once a few dozen
+pooled connections are busy. Worst case (buffers + backends + work_mem/maintenance peaks) is
+~7 GB, inside the limit.
+
+Memory requests equal the limit, as CloudNativePG advises: under node memory pressure the
+kubelet evicts by how far a pod's usage exceeds its request, and the primary is the instance
+that grows. CPU stays burstable, where the only cost is being throttled.
+
+**Check `kubectl describe nodes` before applying this to an existing cluster.** One instance per
+node has to fit 16Gi; if a node cannot, the first rolled replica stays Pending and the cluster
+runs an instance short until that is resolved. Scale the resources and `shared_buffers` (~25% of
+the memory limit) down together for a small test cluster. Changing any of these restarts
+PostgreSQL (replicas first, then a switchover of the primary; the measured 8.7 s write gap was
+for the `max_connections` change on a smaller instance, and a larger `shared_buffers` may take
+somewhat longer to come back).
 
 **Never lower `max_connections` by just applying a smaller value.** A standby will not run
 with a lower value than its primary ("recovery aborted because of insufficient parameter
