@@ -56,13 +56,15 @@ New in the components, by the version this release installs:
   from node taints, site profile presets, an image section and a YAML override
   editor; configuring generation recovery at deploy time; PD autoscaling in the
   site profile, with the prefill/decode decision shown; self-service fleet-scoped
-  API keys; browsing and deploying from catalog schema v1 and v2.
+  API keys; browsing and deploying from catalog schema v1 and v2, and editing a
+  writable catalog.
 - **swiss 0.7.5** (from 0.6.3): LLMService as a deployment backend beside helm
   (`applyWith`); catalog schema v2 and `/api/v2/compose`, with a variant's required
   inputs answered from the site profile and recorded on the release; GPU resource
   and node affinity derived from the variant, GPU aliases in the site profile and a
   GPU inventory check; PD autoscaling driven by decision-gen; video-generation
-  releases; named value presets in the site profile.
+  releases; named value presets in the site profile; a chart catalog server, and
+  an API for editing a writable model catalog.
 - **llmscaleoperator 0.5.2** (from 0.4.0): the `LLMService` v1alpha1 API and
   controller, with staged deletion; `LLMScaler` status with `observedGeneration`,
   `lastScaleTime` and HPA-style conditions, and a timeout on deferred scaling.
@@ -81,8 +83,20 @@ New in the components, by the version this release installs:
   `model.gpuResource` for accelerators other than NVIDIA; data-parallel multi-node
   serving (`lws.mode: dp`); local and storage-backed KV cache offload; a host-level
   compile cache for vLLM; support for SGLang 1.0.
+- Carried by the engine charts:
+  - **hang-watcher 0.1.27** (from 0.1.22): `GET /engine`, reporting which engine
+    instance is running and since when; a warm-up grace period after readiness
+    (`warmup_sec`); fewer false hang verdicts on vLLM prefill and long sglang
+    requests, with defaults retuned from measurements.
+  - **continuation_gateway 0.2.8**, new as an opt-in subchart of the engine
+    charts (`continuationGateway.enabled`, off by default): it resumes a
+    streamed completion once if the engine stalls or drops mid-stream. Its
+    policies cover verified model and engine combinations including Kimi-K3
+    on vLLM, DeepSeek-V4, Qwen3.6 and Ascend 910B4.
+  - **cache-aware router 0.6.6** (from v0.6.4): published for linux/arm64.
+  - The sglang PD router runs on [smg](https://github.com/lightseekorg/smg) 1.14.0.
 - Published for linux/arm64: openresty, bodylog, bodylog-exporter, autoconfig and
-  the cache-aware router.
+  the cache-aware router, so the stack installs on arm64 nodes.
 - Upstream: [lws v0.11.1](https://github.com/kubernetes-sigs/lws/releases/tag/v0.11.1)
   (from v0.9.0; its chart adds CRDs, see the upgrade guide), and
   [higress-core 2.2.6](https://github.com/alibaba/higress/releases).
