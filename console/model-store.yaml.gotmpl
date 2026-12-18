@@ -1,0 +1,54 @@
+# model-store: Console's Model Files pages. A DaemonSet agent reports the
+# model weights on each node's disk and downloads new ones; model-stored
+# serves the pages.
+#
+# Images follow registry; tags follow the chart's appVersion, so an upgrade is
+# versions.modelStore.
+agent:
+  image:
+    repository: {{ .Values.registry }}/model-store-agent
+  nodeSelector: {{ dig "agent" "nodeSelector" (dict) .Values.modelStore | toJson }}
+  tolerations: {{ dig "agent" "tolerations" (list) .Values.modelStore | toJson }}
+server:
+  image:
+    repository: {{ .Values.registry }}/model-stored
+
+{{- /* Where to look: modelStore.modelDirs, or else the directory of
+       swiss.modelPathTemplate before its first placeholder, so Model Files sees
+       the weights swissd deploys from and downloads land where swissd looks.
+       The depths cover the template below that directory: {{hf}} is org/name,
+       two levels; {{org}}, {{name}} and {{model}} one each; and any fixed
+       segment after the last placeholder counts as a level of its own, so
+       .../{{org}}/{{name}}/weights reaches 2..3.
+
+       Both ends move, because the chart defaults to 2..2 for <org>/<name>: a
+       flat template puts the weights one level down, and with minDepth left at
+       2 the agent would scan right past them -- no model found, and none of
+       the model.modelsphere.dev/<key>=ready node labels that fleet placement
+       reads. The range is widened, never narrowed: a flat template scans 1..2,
+       so a directory holding both layouts is still covered. */}}
+{{- $tpl := required "swiss.modelPathTemplate is required" (dig "swiss" "modelPathTemplate" "" .Values) }}
+{{- $prefix := regexReplaceAll "\\{\\{.*$" $tpl "" }}
+{{- $root := regexReplaceAll "/[^/]*$" $prefix "" }}
+{{- $rest := trimPrefix "/" (trimPrefix $root $tpl) }}
+{{- $depth := add (len (splitList "/" $rest)) (len (regexFindAll "\\{\\{hf\\}\\}" $rest -1)) }}
+{{- $dirs := dig "modelDirs" (list) .Values.modelStore }}
+{{- if not $dirs }}
+{{-   if not (contains "{{" $tpl) }}
+{{-     fail (printf "modelStore.modelDirs is empty and swiss.modelPathTemplate (%q) has no placeholder, so there is no directory holding one model per entry to scan: set modelStore.modelDirs" $tpl) }}
+{{-   end }}
+{{-   if not $root }}
+{{-     fail (printf "modelStore.modelDirs is empty and swiss.modelPathTemplate (%q) starts at its first placeholder, leaving no directory to scan: set modelStore.modelDirs" $tpl) }}
+{{-   end }}
+{{-   $dirs = list $root }}
+{{- end }}
+config:
+  modelDirs: {{ $dirs | toJson }}
+  minDepth: {{ min 2 $depth }}
+  maxDepth: {{ max 2 $depth }}
+{{- if dig "enabled" "catalogMirror" false .Values }}
+  # The catalog swissd reads here too: catalog-mirror's copy, not GitHub.
+  catalogs:
+    - name: public
+      url: http://catalog-mirror.{{ .Values.namespaces.console }}.svc/model-catalog/
+{{- end }}

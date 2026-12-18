@@ -127,6 +127,7 @@ Exposing that outside the cluster is a Gateway, an Ingress or a Service of your 
 | [`docs/configuration.md`](docs/configuration.md) | what to change once it runs, and where: the cluster's environment file against a model's values file, with the guides for models, routing and rate limits, CART, autoscaling and rolling updates linked from there |
 | [`docs/higress.md`](docs/higress.md) | the OpenAI-compatible entry: installing it, adding callers (APIConsumer) and models (ModelFleet), and what each gateway plugin does |
 | [`docs/console.md`](docs/console.md) | opening the portal the first time: the address, the first login, and what the Model Serving pages need |
+| [`docs/console-plugins.md`](docs/console-plugins.md) | Console's two plugins, Model Files (`model-store`) and Model Serving (`console-inference-fleets`): switches, settings, and the upgrade from Console 0.2.x |
 | [`docker/README.md`](docker/README.md) | the same stack without Kubernetes: the routing layer as containers and one engine container per GPU server, on NVIDIA or Ascend hardware |
 
 ## Community

@@ -32,6 +32,10 @@ place of `console` above.)
 - **Model Serving pages**: deploying a model (`docs/deploy-a-model.md`) lights
   them up — console talks to the `swissd` release over the cluster DNS, no
   extra wiring.
+- **Model Files and Model Serving**: Console's two plugins, installed with it
+  as their own releases (`model-store`, `inference-fleets`). Switches, settings
+  and the upgrade from Console 0.2.x are in
+  [`docs/console-plugins.md`](console-plugins.md).
 
 swissd runs without persistent storage by default: its sqlite database sits on
 an emptyDir, so the audit log and plan history are lost whenever the pod is

@@ -172,7 +172,12 @@ versions:
   llmCanaryOperator: "0.2.6"
   # The ModelSphere portal. Published to chartRepo by modelsphere/helm-charts;
   # keep this in step with the chart release there.
-  console: "0.2.2"              # the first with a linux/arm64 image
+  # 0.3.x moves Model Files and Model Serving out of Console into the two
+  # plugin charts below; the three move together. From 0.2.x the upgrade needs
+  # Console's new CRDs applied first (console/console-crds-check.sh says how).
+  console: "0.3.3"
+  consoleInferenceFleets: "0.3.4" # chart console-inference-fleets (fleetd)
+  modelStore: "0.3.1"             # chart model-store
   # swissd, the model deployment backend behind the portal. Same deal.
   swiss: "0.7.5"
   # The in-cluster catalog and engine chart repository swissd deploys from
@@ -310,6 +315,11 @@ enabled:
   llmCanaryOperator: false
   # The portal: console plus swissd as its own release (see the helmfile).
   console: true
+  # Console's plugins, installed only with console. Model Serving
+  # (console-inference-fleets) also needs autoconfig and higress: it creates
+  # ModelFleets, which autoconfig publishes on the Higress gateway.
+  consoleInferenceFleets: true
+  modelStore: true
   # swissd reads the model catalog and the engine charts from catalog-mirror
   # in the cluster rather than GitHub Pages. Off here, where GitHub is
   # reachable; the offline environments turn it on.
@@ -584,11 +594,31 @@ swiss:
   #   siteName           the profile's name, shown in the console
   #   modelNamespace     where a model release lands unless a deploy says;
   #                      granted under rbacScope namespaced like models[]'s
-  #   modelPathTemplate  model.localPath from the catalog's source.hf; {{name}},
-  #                      {{org}}, {{hf}} and {{model}} expand
+  #   modelPathTemplate  model.localPath from the catalog's source.hf; {{hf}}
+  #                      (org/name), {{org}}, {{name}} and {{model}} expand.
+  #                      Also where model-store looks (modelStore.modelDirs).
   # siteName: this-cluster
   # modelNamespace: llm-demo
-  # modelPathTemplate: /mnt/disk0/models/{{name}}
+  # <org>/<name>, the layout the rest of this repo uses (docs/install.md).
+  modelPathTemplate: /mnt/disk0/models/{{org}}/{{name}}
+
+# Console's model-store plugin (enabled.modelStore): an agent on each node that reports which model weights are on
+# disk, and downloads new ones (the Model Files pages).
+modelStore:
+  # Where the agent looks for weights on the nodes, and where downloads land.
+  # Empty follows swiss.modelPathTemplate: its directory before the first
+  # placeholder (/mnt/disk0/models), scanned as deep as the template goes --
+  # both ends of it, so a flat template scans one level down too instead of
+  # looking straight past the weights. Set it only to scan several directories.
+  modelDirs: []
+  # The agent runs where models run: the GPU taints this stack puts on its
+  # nodes (docs/deploy-a-model.md, docs/add-ascend-node.md). A cluster with
+  # other taints on its model nodes adds them here.
+  agent:
+    nodeSelector: {}
+    tolerations:
+      - { key: nvidia.com/gpu, operator: Exists, effect: NoSchedule }
+      - { key: huawei.com/Ascend910, operator: Exists, effect: NoSchedule }
 
 # Cluster label put in front of every alert message by alert-webhook.
 # Required when enabled.alertWebhook is true; each environment sets its own.

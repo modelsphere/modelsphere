@@ -267,8 +267,9 @@ tar -xzf cpython-*-aarch64-unknown-linux-gnu-install_only.tar.gz -C /opt/ansible
 The weights downloaded in 3.6 go to the same path on all four servers,
 `/data/models/zai-org/GLM-5.3-Flash` (this path, not the download's
 `GLM-5.3-Flash-w8a8` directory name). When the console deploys the model it
-looks for the weights by the path template set in 6.1, `/data/models/{{name}}`,
-where `{{name}}` is the model's weights name, `zai-org/GLM-5.3-Flash`.
+looks for the weights by the path template set in 6.1,
+`/data/models/{{org}}/{{name}}`, where `{{org}}` and `{{name}}` are the two
+halves of the model's Hugging Face id, `zai-org` and `GLM-5.3-Flash`.
 
 ### 4.3 Control machine: write the Ansible inventory
 
@@ -507,7 +508,7 @@ llmGateway:
 
 swiss:
   siteName: ascend
-  modelPathTemplate: /data/models/{{name}}
+  modelPathTemplate: /data/models/{{org}}/{{name}}
 ```
 
 - `registry` and `registryMode`: every image from the local registry, matching `MODE=rewrite` in 4.6
@@ -516,7 +517,7 @@ swiss:
 - `ascendDevicePlugin: true`: installs the Ascend device plugin
 - `gpuOperator` / `dcgmCustomMetrics` `false` (`networkOperator` and `nicClusterPolicy` are already `false` in the example): no NVIDIA components on an all-Ascend cluster, as when the bundle was built (3.4)
 - `cilium.k8sServiceHost`: the control-plane address, as in the kubeadm config; `operatorReplicas` 2 (the example has 1, for a single node)
-- `swiss.modelPathTemplate`: where the console expects a model's weights on the nodes. `{{name}}` becomes the model's weights name, so GLM-5.3-Flash is at `/data/models/zai-org/GLM-5.3-Flash` (4.2). Unset, it is `/mnt/disk0/models/{{name}}`
+- `swiss.modelPathTemplate`: where the console expects a model's weights on the nodes. `{{org}}` and `{{name}}` are the two halves of the model's Hugging Face id, so GLM-5.3-Flash is at `/data/models/zai-org/GLM-5.3-Flash` (4.2). Unset, it is `/mnt/disk0/models/{{org}}/{{name}}`
 
 `offline-rewrite` is already registered under `environments:` in
 `helmfile.yaml.gotmpl`, so this file is read as it is.

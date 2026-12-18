@@ -118,6 +118,13 @@ environments:
 {{- if and .Values.enabled.higress (ne $mode "upstream") }}
 {{-   fail (printf "enabled.higress needs registryMode: upstream (this is %q): the gateway fetches its wasm plugins itself, from higress.plugins.* URLs, which neither the bundle nor a node mirror covers yet. Set enabled.higress: false in this environment." $mode) }}
 {{- end }}
+{{- /* Console's plugin charts register through Console's Plugin, ReverseProxy
+       and IAMRole CRDs, which only 0.3.0 and later have; against an older
+       Console they install, skip those objects without a word, and no page
+       appears. */}}
+{{- if and .Values.enabled.console (or .Values.enabled.consoleInferenceFleets .Values.enabled.modelStore) (semverCompare "<0.3.0-0" .Values.versions.console) }}
+{{-   fail (printf "enabled.consoleInferenceFleets / enabled.modelStore need versions.console 0.3.0 or later (this is %q): older Consoles have no plugins. Raise versions.console or switch both plugins off." .Values.versions.console) }}
+{{- end }}
 {{- if and .Values.enabled.higress (not .Values.enabled.autoconfig) }}
 {{-   fail "enabled.higress needs enabled.autoconfig: autoconfig writes key-auth's consumer list (the higress-llm chart leaves it out), and key-auth without it rejects every request on the gateway." }}
 {{- end }}
@@ -1006,7 +1013,7 @@ releases:
       "registry:"
       (printf "  mirror: %s" (ternary (.Values.registry | quote) "\"\"" $rewrite))
       "model:"
-      (printf "  pathTemplate: %s" (dig "swiss" "modelPathTemplate" "/mnt/disk0/models/{{name}}" .Values | quote))
+      (printf "  pathTemplate: %s" (required "swiss.modelPathTemplate is required" (dig "swiss" "modelPathTemplate" "" .Values) | quote))
       "extra:"
       "  hangWatcher:"
       "    image:"
@@ -1114,11 +1121,57 @@ releases:
     installed: {{ .Values.enabled.console }}
     needs:
       - {{ .Values.namespaces.console }}/swissd
+{{- if semverCompare ">=0.3.0-0" .Values.versions.console }}
+    hooks:
+      # helm leaves crds/ alone on upgrade, and 0.3.x adds ReverseProxy,
+      # Plugin and RoleTemplate. A first install is let through.
+      - events: ["presync"]
+        showlogs: true
+        command: "sh"
+        args:
+          - console/console-crds-check.sh
+          - {{ .Values.namespaces.console | quote }}
+{{- end }}
     labels:
       tier: portal
       part: product
     values:
       - console/overrides.yaml.gotmpl
+{{- if $rewrite }}
+      - console/console-offline-images.yaml.gotmpl
+{{- end }}
+
+  # Console's plugins, each a chart that registers itself with Console (Plugin,
+  # ReverseProxy and IAMRole objects, rendered only once Console's CRDs exist --
+  # hence the needs on console). Versions move with versions.console.
+  - name: inference-fleets
+    namespace: {{ .Values.namespaces.console }}
+    chart: {{ template "chartref" (dict "local" $local "name" "console-inference-fleets" "ver" .Values.versions.consoleInferenceFleets "fallback" "modelsphere/console-inference-fleets") }}
+    version: {{ .Values.versions.consoleInferenceFleets | quote }}
+    installed: {{ and .Values.enabled.console .Values.enabled.consoleInferenceFleets .Values.enabled.autoconfig .Values.enabled.higress }}
+    needs:
+      - {{ .Values.namespaces.console }}/console
+      # ModelFleet's CRD, and the controller that publishes what fleetd creates.
+      - {{ .Values.namespaces.llmRoute }}/autoconfig
+      - {{ .Values.namespaces.higress }}/higress-llm
+    labels:
+      tier: portal
+      part: product
+    values:
+      - console/inference-fleets.yaml.gotmpl
+
+  - name: model-store
+    namespace: {{ .Values.namespaces.console }}
+    chart: {{ template "chartref" (dict "local" $local "name" "model-store" "ver" .Values.versions.modelStore "fallback" "modelsphere/model-store") }}
+    version: {{ .Values.versions.modelStore | quote }}
+    installed: {{ and .Values.enabled.console .Values.enabled.modelStore }}
+    needs:
+      - {{ .Values.namespaces.console }}/console
+    labels:
+      tier: portal
+      part: product
+    values:
+      - console/model-store.yaml.gotmpl
 
   # ─────────────────────────────────────────────────────────────── gang scheduling
   # Volcano schedules an LWS leader+worker group as a unit, so a group either
