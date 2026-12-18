@@ -35,6 +35,10 @@ esac
 # kube-prometheus-stack's CRDs live in a SUBCHART named "crds", whose own
 # Chart.yaml and values.yaml sit in a directory of that name and are not CRDs.
 # Hence the kind check per file rather than applying a directory wholesale.
+#
+# A subchart the release turns off with a `condition:` still has its crds/
+# applied here, where helm would have skipped them. Harmless -- a CRD with no
+# objects does nothing -- but it does add CRDs nobody asked for.
 found=0
 for c in $(find "$d" -type d -name crds | sort); do
   for f in "$c"/*.yaml "$c"/*.yml "$c"/*.json; do

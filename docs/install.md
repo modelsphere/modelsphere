@@ -54,6 +54,7 @@ cluster:
 | `kubectl`, pointed at that cluster | `kubectl config current-context` |
 | helm ≥ 3.8 and helmfile ≥ 1.0 | install them yourself; tested on helm v4.3.0 + helmfile 1.8.0 |
 | the helm-diff plugin | `make helm-deps` -- once per machine, and not optional: `helmfile apply` shells out to it |
+| `python3` | `make helm-bootstrap` reads helmfile's release list with it; check an air-gapped control machine has one |
 
 And for **Parts A and B** — preparing machines and creating a cluster. Skip
 these if you already have one:

@@ -17,18 +17,35 @@ if ! json=$(helmfile "$@" list --output json); then
 fi
 
 charts=$(mktemp)
+parsed=$(mktemp)
 status=$(mktemp)
-clean() { rm -f "$charts" "$status"; }
+clean() { rm -f "$charts" "$parsed" "$status"; }
 trap clean EXIT
 
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "helm-crds: needs python3 to read helmfile's release list" >&2
+  exit 1
+fi
+# Into a file of its own and checked on its own: in a pipeline, plain sh reports
+# the last command's status, so a python failure would surface later as "no
+# installed releases", which names the wrong cause.
 if ! printf '%s' "$json" | python3 -c '
 import json, sys
 for r in json.load(sys.stdin):
     if r.get("installed"):
         print(r["chart"], r["version"])
-' | sort -u > "$charts"; then
+' > "$parsed"; then
   echo "helm-crds: could not read the release list helmfile printed" >&2
   exit 1
+fi
+sort -u "$parsed" > "$charts"
+
+# 2. One chart at two versions: both are applied, in sort order, so whichever
+# sorts last decides the CRD. Nothing in this repo does that today; say so if
+# an environment ever does.
+dup=$(awk '{print $1}' "$charts" | uniq -d)
+if [ -n "$dup" ]; then
+  echo "helm-crds: warning: installed at more than one version, the last applied wins:" $dup >&2
 fi
 
 if [ ! -s "$charts" ]; then
@@ -75,10 +92,15 @@ while read -r ref ver; do
   # </dev/null: the loop reads the chart list from stdin, and anything below
   # that reads it -- a credential prompt from an OCI registry -- would eat the
   # rest of the list without a word.
-  if sh script/apply-crds.sh "$ref" "$ver" </dev/null; then :
-  elif [ $? = 2 ]; then echo "unfetched $ref" >> "$status"
-  else echo "failed $ref" >> "$status"
-  fi
+  set +e
+  sh script/apply-crds.sh "$ref" "$ver" </dev/null
+  rc=$?
+  set -e
+  case "$rc" in
+    0) ;;
+    2) echo "unfetched $ref" >> "$status" ;;
+    *) echo "failed $ref" >> "$status" ;;
+  esac
 done < "$charts"
 
 unfetched=$(sed -n 's/^unfetched //p' "$status" | tr '\n' ' ')

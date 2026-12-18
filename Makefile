@@ -60,7 +60,8 @@ help:
 	@echo "Cluster add-ons (helmfile, see docs/helmfile-deploy.md):"
 	@echo "  make helm-deps          - Install the helm plugins helmfile needs (once per machine)"
 	@echo "  make helm-bootstrap ENV=<env> - Gateway API CRDs + PriorityClasses + chart CRDs (before helm-apply)"
-	@echo "  make helm-crds          - Apply every chart's crds/; part of helm-bootstrap, and what an upgrade needs"
+	@echo "  make helm-crds          - Apply every enabled chart's crds/ (part of helm-bootstrap). Overwrites"
+	@echo "                            them with the pinned version, newer or not; CRD_RELEASES=<words> narrows it"
 	@echo "  make helm-diff          - Show what helm-apply would change"
 	@echo "  make helm-apply         - Converge the cluster onto helmfile.yaml.gotmpl"
 	@echo "  make helm-template      - Render every chart locally, no cluster needed"
@@ -214,6 +215,10 @@ helm-bootstrap:
 # Safe to repeat; applying a CRD that is already current changes nothing. Chart
 # references come from helmfile, so an offline install reads the same local .tgz
 # the releases do. CRD_RELEASES narrows it to charts matching those words.
+#
+# It applies with --force-conflicts: a CRD that something else upgraded past the
+# pinned chart (prometheus-operator's, NFD's) is rolled back to the pinned
+# version on every run. Use CRD_RELEASES to leave such a chart out.
 #
 # Only releases helmfile reports as installed: a disabled one is not going to
 # be applied, and its chart may not even be fetchable -- alert-webhook is in
