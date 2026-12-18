@@ -59,7 +59,7 @@ help:
 	@echo ""
 	@echo "Cluster add-ons (helmfile, see docs/helmfile-deploy.md):"
 	@echo "  make helm-deps          - Install the helm plugins helmfile needs (once per machine)"
-	@echo "  make helm-bootstrap     - Gateway API CRDs + PriorityClasses + chart CRDs (run before helm-apply)"
+	@echo "  make helm-bootstrap ENV=<env> - Gateway API CRDs + PriorityClasses + chart CRDs (before helm-apply)"
 	@echo "  make helm-crds          - Apply every chart's crds/; part of helm-bootstrap, and what an upgrade needs"
 	@echo "  make helm-diff          - Show what helm-apply would change"
 	@echo "  make helm-apply         - Converge the cluster onto helmfile.yaml.gotmpl"
@@ -181,10 +181,14 @@ helm-deps:
 #     itself when cilium.gatewayAPI is on (off by default).
 #   - PriorityClasses: a pod naming one that does not exist is rejected at
 #     admission, so these go in before anything that references them.
+# ⚠️ Takes ENV, unlike before: helm-crds resolves charts through helmfile, so
+# the environment decides which releases are installed, which versions they
+# pin, and whether the charts come from chartsDir. `make helm-bootstrap`
+# without ENV uses `default`, whose chartsDir is the offline bundle's.
 helm-bootstrap:
 	kubectl apply -f gateway-api/standard-install.yaml
 	kubectl apply -f scheduler/priority-classes.yaml
-	@$(MAKE) --no-print-directory helm-crds
+	@$(MAKE) --no-print-directory helm-crds ENV=$(ENV)
 
 # The CRDs the charts carry in crds/, applied before anything renders against
 # them or watches them. helm installs crds/ on the first install and never
@@ -220,20 +224,7 @@ helm-bootstrap:
 # sorts before lws -- so the CRD that sent this hunting was the one it never
 # reached.
 helm-crds:
-	@failed=""; \
-	helmfile $(HELMFILE_ARGS) list --output json 2>/dev/null \
-	| python3 -c 'import json,sys; [print(r["chart"], r["version"]) for r in json.load(sys.stdin) if r.get("installed")]' \
-	| sort -u > /tmp/.helm-crds.$$$$; \
-	while read -r ref ver; do \
-	  if [ -n "$(CRD_RELEASES)" ]; then \
-	    hit=0; for n in $(CRD_RELEASES); do case "$$ref" in *"$$n"*) hit=1 ;; esac; done; \
-	    [ "$$hit" = 1 ] || continue; \
-	  fi; \
-	  echo "helm-crds: $$ref $$ver"; \
-	  sh script/apply-crds.sh "$$ref" "$$ver" || failed="$$failed $$ref"; \
-	done < /tmp/.helm-crds.$$$$; \
-	rm -f /tmp/.helm-crds.$$$$; \
-	if [ -n "$$failed" ]; then echo "helm-crds: FAILED for:$$failed" >&2; exit 1; fi
+	@sh script/helm-crds.sh $(HELMFILE_ARGS)
 
 # --skip-diff-on-install on both targets below: a diff renders each release
 # against the API as it is when the run starts, so a chart that references a CRD

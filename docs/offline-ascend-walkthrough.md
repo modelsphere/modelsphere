@@ -526,7 +526,7 @@ swiss:
 
 ```bash
 make helm-deps
-make helm-bootstrap
+make helm-bootstrap ENV=<env>
 ```
 
 `helm-deps` installs the helm-diff plugin from the bundle; `helm-bootstrap`

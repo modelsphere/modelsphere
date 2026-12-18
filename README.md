@@ -50,7 +50,7 @@ cp environments/private.yaml.example environments/mycluster.yaml   # edit it,
 #        values:
 #          - environments/default.yaml
 #          - environments/mycluster.yaml
-make helm-bootstrap                 # CRDs and PriorityClasses that must exist first
+make helm-bootstrap ENV=mycluster   # CRDs that must exist first, chart CRDs included
 make helm-apply ENV=mycluster
 ```
 

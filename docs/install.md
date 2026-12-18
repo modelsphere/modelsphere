@@ -27,7 +27,7 @@ components decide how many engine replicas each model runs.
 | A | 2. Node prep | `make setup-all` | the nodes already run a cluster, or another tool prepared them |
 | A | 3. GPU node prep | `make gpu-prep` | the driver and container toolkit are already installed |
 | B | 4. Create the cluster | `kubeadm init` / `join` | you already have a cluster |
-| C | 5. Cluster prerequisites | `make helm-bootstrap` | no Gateway, no PriorityClass of yours, and `cilium.gatewayAPI` left off (the default) |
+| C | 5. Cluster prerequisites | `make helm-bootstrap ENV=<env>` | never on an upgrade (it applies the charts' CRDs, which helm does not); on a first install, when you want no Gateway, no PriorityClass of yours, and `cilium.gatewayAPI` left off (the default) |
 | C | 6. Install the stack | `make helm-apply ENV=<env>` | never -- this is the step |
 | C | 7. Gateway objects | `kubectl apply -f gateway-api/openresty/` | the routing layer only serves traffic inside the cluster |
 | C | 8. Deploy a model | `helm install` | you are installing infrastructure now and models later |
@@ -252,19 +252,27 @@ here loses it and stops being able to start pods.
 Take an inventory first and write the environment file to match:
 
 ```bash
-helm ls -A                                               # what the cluster runs
-grep -oE '^  - name: [a-z0-9-]+' helmfile.yaml.gotmpl    # what this repo manages
-make helm-diff ENV=<env>                                 # and read the removals
+helm ls -A                      # what the cluster runs
+make helm-list ENV=<env>        # what this repo manages, and which are enabled
+make helm-diff ENV=<env>        # and read the removals
 ```
 
 A component the cluster has and this repo should not touch has no `enabled` key
 for it -- leave it out of the helmfile's reach, or set the key true and let the
 repo own it from now on.
 
-**Upgrading a stack that is already installed** also needs `make helm-bootstrap`
-(or `make helm-crds`) first: helm installs a chart's `crds/` only on the first
-install, so a chart that gained a CRD since the installed version cannot even be
-rendered, and one such release ends the whole run.
+**Upgrading a stack that is already installed** also needs `make helm-bootstrap
+ENV=<env>` (or `make helm-crds ENV=<env>`) first: helm installs a chart's `crds/`
+only on the first install, so a chart that gained a CRD since the installed
+version cannot even be rendered, and one such release ends the whole run. Pass
+the same ENV you will apply with -- the environment decides which releases are
+installed and which versions they pin.
+
+A release this run will **install** does not appear in the diff at all: both
+`helm-diff` and `helm-apply` pass `--skip-diff-on-install`, without which a
+single release that cannot be rendered against the current cluster ends the run
+and prints nothing. So the diff is the changes to what is already there; what is
+new, `make helm-list ENV=<env>` names.
 
 
 A cluster with its own CNI, its own GPU device plugin, its own scheduler and
@@ -319,9 +327,11 @@ model routing and autoscaling. Their API groups move with the chart versions
 `versions:` pins, so read them off your own render rather than from here:
 `make helm-diff` shows all of it, CRDs included, before anything is applied.
 
-**Steps 5 and 7 are optional here.** `make helm-bootstrap` installs the Gateway
-API CRDs and the PriorityClasses -- needed only if you use the Gateway objects in
-step 7, or if your model values name a PriorityClass. The routing layer serves
+**Step 7 is optional here, and step 5 is not.** `make helm-bootstrap` installs
+the Gateway API CRDs and the PriorityClasses -- needed only if you use the
+Gateway objects in step 7, or if your model values name a PriorityClass -- but it
+also applies the CRDs the charts carry, which helm does not update on upgrade,
+and that part a cluster already running this stack does need. The routing layer serves
 through its own Service either way; the Gateway is for exposing it outside the
 cluster. Without Cilium you do not need it at all: point `gatewayClassName:` in
 `gateway-api/openresty/gateway-openresty.yaml` at your own Gateway API
@@ -339,10 +349,11 @@ objects are cluster-wide -- installed once per cluster, not once per
 person.*
 
 ```bash
-make helm-bootstrap   # Gateway API CRDs + PriorityClasses
+make helm-bootstrap ENV=<env>   # Gateway API CRDs + PriorityClasses + chart CRDs
 ```
 
-`helm-bootstrap` is plain `kubectl apply` for the two things no chart owns:
+`helm-bootstrap` is plain `kubectl apply` for the things no chart owns, or that
+helm will not update:
 
 - **Gateway API CRDs** — needed by two independent things: the Gateway objects
   in step 7, and Cilium itself when `cilium.gatewayAPI` is on, which is off by

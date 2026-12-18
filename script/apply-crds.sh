@@ -18,9 +18,12 @@ d=$(mktemp -d)
 clean() { rm -rf "$d"; }
 trap clean EXIT
 
+# Exit 2, distinct from a failure to apply, when the chart cannot be read: the
+# caller treats that as a warning, since a chart it cannot fetch is usually one
+# it cannot install either, and most carry no CRDs at all.
 case "$ref" in
-  *.tgz) tar xzf "$ref" -C "$d" ;;
-  *)     helm pull "$ref" ${ver:+--version "$ver"} --untar --untardir "$d" >/dev/null ;;
+  *.tgz) tar xzf "$ref" -C "$d" || exit 2 ;;
+  *)     helm pull "$ref" ${ver:+--version "$ver"} --untar --untardir "$d" >/dev/null || exit 2 ;;
 esac
 
 # Every directory named crds, at any depth: a subchart can carry its own, and

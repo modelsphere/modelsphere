@@ -48,7 +48,7 @@ kubectl config current-context
 ## The first run
 
 The path itself is [Part C](install.md#part-c--the-modelsphere-stack) —
-`make helm-bootstrap`, then `make helm-apply ENV=<env>` — and this
+`make helm-bootstrap ENV=<env>`, then `make helm-apply ENV=<env>` — and this
 document deliberately keeps no second copy of it. What belongs here is what
 makes run 1 different from every run after it.
 
