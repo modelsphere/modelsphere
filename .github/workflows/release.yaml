@@ -1,0 +1,42 @@
+name: release
+
+# A tag vX.Y.Z publishes the GitHub release for that version, with the
+# CHANGELOG.md section for it as the notes. Nothing is built: this repository
+# ships no image or chart of its own.
+#
+# script/release_notes.sh refuses a tag that VERSION or CHANGELOG.md does not
+# carry, so the release cannot claim a version the tree does not.
+#
+# No actions are used -- the runner's own git and gh are enough -- so there is
+# nothing to add to actions.lock.
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Publish the release
+        run: |
+          set -eu
+          git init -q src && cd src
+          git fetch -q --depth=1 "https://github.com/${REPO}.git" "refs/tags/${TAG}"
+          git checkout -q FETCH_HEAD
+          sh script/release_notes.sh "$TAG" VERSION CHANGELOG.md > ../notes.md
+          prerelease=""
+          case "$TAG" in *-*) prerelease="--prerelease" ;; esac
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release edit "$TAG" -R "$REPO" --notes-file ../notes.md $prerelease
+          else
+            gh release create "$TAG" -R "$REPO" --verify-tag \
+              --title "ModelSphere ${TAG}" --notes-file ../notes.md $prerelease
+          fi
