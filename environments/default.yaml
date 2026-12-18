@@ -492,8 +492,13 @@ llmGateway:
   # reads the gateway's key as well, and its Role covers only the namespaces the
   # chart can see. A third namespace needs a grant of its own.
   #
+  # Write secretRef as namespace/name. A bare name resolves to swissd's own
+  # namespace for swissd and to the entrypoint's for the console, so one name
+  # would mean two places and whichever of them looks in the wrong one reports a
+  # Secret that exists as missing (modelsphere/swiss#77).
+  #
   # routeAuth:
-  #   secretRef: console/swissd-route-key   # "namespace/name", or a bare name
+  #   secretRef: console/swissd-route-key   # "namespace/name"; do not leave it bare
   #   secretKey: apiKey                     # the entry inside it; default apiKey
 
   # The exporter's; needs monitoring.coreos.com/v1. Empty follows
