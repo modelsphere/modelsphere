@@ -16,6 +16,17 @@ that need them.
 
 ### Added
 
+- **Heterogeneous deployment: one model, several kinds of hardware, one endpoint.**
+  A model served on, say, H100, Ascend 910B and RTX 6000D used to be three
+  services with three names and three addresses. A `ModelFleet` now joins them
+  into one model behind the Higress `/v1` entry; llm-slo-decision-gen writes the
+  traffic split between the members, and a member can be switched off by hand. Engines request the accelerator their hardware
+  actually exposes (`model.gpuResource`), swiss derives that resource and the node
+  affinity from the catalog variant, and the console's Model Serving page manages
+  the fleets. Pieces: autoconfig 0.5 (ModelFleet), Higress entry (#90),
+  llm-slo-decision-gen 0.9 (traffic split), console-inference-fleets, sglang/vllm
+  charts (`model.gpuResource`), swiss 0.7 (resource and affinity from the variant),
+  and Ascend 910B4 / RTX 6000D / B300 variants in the model catalog.
 - Higress as an OpenAI-compatible entry in front of openresty: one `/v1` endpoint,
   the model picked from the request body, per-caller keys, on by default (#90).
 - Model Files and Model Serving in the console, installed as the `model-store` and
@@ -31,6 +42,50 @@ that need them.
   (#27); a video-generation service dashboard with alerts (#100).
 - An end-to-end test of the stack on kind, run on every pull request, with and
   without kube-proxy (#30).
+
+New in the components, by the version this release installs:
+
+- **autoconfig 0.5.2** (from 0.4.0): `ModelFleet`, with a per-member kill switch
+  and an even split when no traffic policy is set; `APIConsumer`, one object per
+  caller, so adding or rotating a key is not a release; per-caller model bindings,
+  so two callers can reach different fleets under one model name; a per-route
+  request body limit (`max_body_size`).
+- **console 0.3.3** (from 0.1.2): a plugin architecture, through which Model Files
+  and Model Serving are installed; an inference creation wizard and an operations
+  home page; deploying with GPU placement, per-role resources, tolerations picked
+  from node taints, site profile presets, an image section and a YAML override
+  editor; configuring generation recovery at deploy time; PD autoscaling in the
+  site profile, with the prefill/decode decision shown; self-service fleet-scoped
+  API keys; browsing and deploying from catalog schema v1 and v2.
+- **swiss 0.7.5** (from 0.6.3): LLMService as a deployment backend beside helm
+  (`applyWith`); catalog schema v2 and `/api/v2/compose`, with a variant's required
+  inputs answered from the site profile and recorded on the release; GPU resource
+  and node affinity derived from the variant, GPU aliases in the site profile and a
+  GPU inventory check; PD autoscaling driven by decision-gen; video-generation
+  releases; named value presets in the site profile.
+- **llmscaleoperator 0.5.2** (from 0.4.0): the `LLMService` v1alpha1 API and
+  controller, with staged deletion; `LLMScaler` status with `observedGeneration`,
+  `lastScaleTime` and HPA-style conditions, and a timeout on deferred scaling.
+- **llm-slo-decision-gen 0.9.0** and **slo-api 0.3.0**: traffic splits for
+  ModelFleets; scaling of PD engines from `pdengine` SLO requirements; a surge step
+  for job queues far above their depth limit, with `JobSLORequirement` served by
+  slo-api.
+- **openresty 0.1.28** (from 0.1.20): adaptive concurrency holds its value while
+  traffic is idle and recovers to its initial value after an overload; a per-route
+  request body limit; `/_route_opts`, listing the options a route can set.
+- **bodylog 0.1.19** and **bodylog-exporter 0.2.15**: the listener deletes the
+  oldest data when the disk is too full, and records the model the client asked
+  for (`req_model`); the exporter adds generation-only metrics, replica gauges by
+  PD role and a count of responses that end without a finish reason.
+- **sglang chart 1.0.0** (from 0.8.2) and **vllm chart 0.9.12** (from 0.6.2):
+  `model.gpuResource` for accelerators other than NVIDIA; data-parallel multi-node
+  serving (`lws.mode: dp`); local and storage-backed KV cache offload; a host-level
+  compile cache for vLLM; support for SGLang 1.0.
+- Published for linux/arm64: openresty, bodylog, bodylog-exporter, autoconfig and
+  the cache-aware router.
+- Upstream: [lws v0.11.1](https://github.com/kubernetes-sigs/lws/releases/tag/v0.11.1)
+  (from v0.9.0; its chart adds CRDs, see the upgrade guide), and
+  [higress-core 2.2.6](https://github.com/alibaba/higress/releases).
 
 ### Changed
 
@@ -65,6 +120,10 @@ that need them.
   offline environment must set `enabled.higress: false` or the render fails (#90).
 - **BREAKING:** console 0.3, autoconfig 0.5 and lws v0.11 add CRDs, so an upgrade
   needs `make helm-bootstrap ENV=<env>` first (#115, #119).
+- **BREAKING:** swissd runs without a PVC by default: its database (audit log and
+  plan history) sits on an emptyDir and is lost when the pod is replaced. 0.1.0
+  used the chart's default, a 10Gi PVC, and an upgrade that does not keep it lets
+  helm delete the claim. See [docs/upgrading.md](https://github.com/modelsphere/modelsphere/blob/v0.2.0/docs/upgrading.md).
 - `make helm-bootstrap` takes `ENV`, since it now resolves charts through helmfile (#119).
 - `make helm-diff` skips releases not yet installed, as `make helm-apply` does, so it
   runs on a cluster where a release needs a CRD another one creates (#114, #119).
@@ -78,6 +137,10 @@ that need them.
   `shared_buffers` 4GB (#104, #109).
 - The bodylog-exporter ServiceMonitor follows `enabled.kubePrometheusStack` (#47).
 - The offline bundle pulls charts only for releases the environment installs (#77).
+- openresty: adaptive concurrency holds its value when idle, and cross-tier
+  fallback is on, by default; the request body ceiling is 200 MiB (was 100 MiB).
+- sglang and vllm charts: PD releases roll out atomically (tear down, then
+  redeploy) by default; `scaler.maxReplicas` defaults to 1000 (was 5).
 - Docs: `enabled.<component>: false` uninstalls a component, now said where the
   value is copied, with an inventory procedure for an existing cluster (#116, #119);
   `routeAuth.secretRef` is written as `namespace/name` (#113); how to open the
@@ -90,6 +153,13 @@ that need them.
 - Dashboards: duplicate-labelset errors with colocated prefill/decode releases (#25);
   router replica counts (#48, #53); dead services in the service picker (#58).
 - The replica alerts fired for every role instead of the router's (#49).
+- openresty records time to first token when the first token arrives, not when the
+  request ends.
+- sglang and vllm charts: the PD router follows replica changes without a rollout
+  and without keeping dead upstreams, and restarts its replicas one at a time
+  with preStop eviction.
+- llm-slo-decision-gen never decides outside an SLO requirement's bounds, and holds
+  every service while the request log is stale.
 
 ## [0.1.0] - 2026-10-15
 
