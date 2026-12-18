@@ -173,8 +173,10 @@ versions:
   # The ModelSphere portal. Published to chartRepo by modelsphere/helm-charts;
   # keep this in step with the chart release there.
   # 0.3.x moves Model Files and Model Serving out of Console into the two
-  # plugin charts below; the three move together. From 0.2.x the upgrade needs
-  # Console's new CRDs applied first (console/console-crds-check.sh says how).
+  # plugin charts below; all three have to stay on the 0.3.x line, but their
+  # patch versions are independent and move as each chart is released. From
+  # 0.2.x the upgrade needs Console's new CRDs applied first
+  # (console/console-crds-check.sh says how).
   console: "0.3.3"
   consoleInferenceFleets: "0.3.5" # chart console-inference-fleets (fleetd)
   modelStore: "0.3.1"             # chart model-store
