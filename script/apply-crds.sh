@@ -23,6 +23,11 @@ trap clean EXIT
 # it cannot install either, and most carry no CRDs at all.
 case "$ref" in
   *.tgz) tar xzf "$ref" -C "$d" || exit 2 ;;
+  # A chart kept in a directory: helm pull cannot fetch one, and helmfile is
+  # happy to reference it. None in this repo today, hence the branch rather
+  # than a failure the day someone adds one.
+  */|*/*) if [ -d "$ref" ]; then cp -R "$ref" "$d/" || exit 2
+          else helm pull "$ref" ${ver:+--version "$ver"} --untar --untardir "$d" >/dev/null || exit 2; fi ;;
   *)     helm pull "$ref" ${ver:+--version "$ver"} --untar --untardir "$d" >/dev/null || exit 2 ;;
 esac
 
@@ -32,11 +37,14 @@ esac
 # Hence the kind check per file rather than applying a directory wholesale.
 found=0
 for c in $(find "$d" -type d -name crds | sort); do
-  for f in "$c"/*.yaml "$c"/*.yml; do
+  for f in "$c"/*.yaml "$c"/*.yml "$c"/*.json; do
     [ -f "$f" ] || continue
-    grep -q '^kind: CustomResourceDefinition' "$f" || continue
+    # Quoted kinds and .json are both legal in crds/ and both read the same way.
+    grep -qE '^[[:space:]]*"?kind"?[[:space:]]*:[[:space:]]*"?CustomResourceDefinition"?' "$f" || continue
     # Server-side: these are applied on every bootstrap, and the big ones
-    # (prometheus) do not fit in the last-applied annotation at all.
+    # (prometheus) do not fit in the last-applied annotation at all. It does
+    # move field ownership to kubectl -- harmless, since helm never updates
+    # crds/ after the install, but it is why managedFields say kubectl later.
     kubectl apply --server-side --force-conflicts -f "$f"
     found=$((found + 1))
   done
