@@ -17,7 +17,7 @@ In `environments/default.yaml`:
 
 ```yaml
 versions:
-  console: "0.3.2"
+  console: "0.3.3"
   consoleInferenceFleets: "0.3.4"
   modelStore: "0.3.1"
 
@@ -79,7 +79,7 @@ exist. Apply them first:
 
 ```bash
 d=$(mktemp -d)
-helm pull modelsphere/console --version 0.3.2 --untar --untardir "$d"
+helm pull modelsphere/console --version 0.3.3 --untar --untardir "$d"
 kubectl apply --server-side -f "$d/console/crds/"
 ```
 
