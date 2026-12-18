@@ -52,10 +52,15 @@ make install                      # 1. operator + barman-cloud backup plugin
 make app-secret                   # 2. application credentials (see below)
 make cluster-dry && make cluster  # 3. bucket + ObjectStore + Cluster
 make status                       # wait for 3/3 healthy
-make backup-now                   # 4. take a base backup right away (do not skip; see below)
+make pooler                       # 4. PgBouncer in front of the primary (see below)
+make backup-now                   # 5. take a base backup right away (do not skip; see below)
 ```
 
-**Step 4 cannot be skipped**: the first automatic base backup only happens at 03:00 that day,
+Steps 4 and 5 are independent of each other: `make pooler` only applies the `Pooler`, so there is
+no reason to wait for the PgBouncer pods to be Ready before taking the base backup. Take the
+backup first if the pods are slow to start.
+
+**Step 5 cannot be skipped**: the first automatic base backup only happens at 03:00 that day,
 and until then there is nothing but continuous WAL archiving — and **WAL without a base backup
 is orphaned**. PITR needs "one base backup plus the WAL replayed from it"; without the former
 there is nothing to recover. Between the install and the first automatic backup, this database
@@ -181,12 +186,20 @@ transaction mode, always pointing at the current primary.
 |---|---|
 | `cnpg-pooler-rw.middleware.svc` | primary through PgBouncer — for workloads that keep many idle pooled connections |
 
-Use it when a workload holds a client-side pool per replica (dozens of replicas x several
-idle connections each). PgBouncer folds those onto at most `instances x max_user_connections`
-(2 x 20 = 40) server connections **per user**, so `max_connections` does not have to
-follow the client count. Raising `max_connections` restarts PostgreSQL; adding or resizing the Pooler does not.
-Workloads that open one connection per operation and keep none idle (H3) gain nothing from it
-and stay on `cnpg-rw`.
+**Installed by default** (step 4 above), so that every application chart can point at one
+address without each cluster having to be checked first. An idle Pooler holds zero server
+connections and costs two small pods, so installing it where nothing uses it is cheap.
+
+It earns its keep when a workload holds a client-side pool per replica (dozens of replicas x
+several idle connections each). PgBouncer folds those onto at most
+`instances x max_user_connections` (2 x 20 = 40) server connections **per user**, so
+`max_connections` does not have to follow the client count. Raising `max_connections` restarts
+PostgreSQL; adding or resizing the Pooler does not.
+
+A workload that opens one connection per operation and keeps none idle gains nothing from it,
+but loses nothing either, **as long as it keeps no session state** -- the list of what that means
+is below, and it has to be checked per workload before pointing one at the Pooler. `cnpg-rw`
+stays available for anything that does.
 
 ```bash
 make pooler-dry   # server-side dry-run
