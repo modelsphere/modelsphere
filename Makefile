@@ -60,7 +60,7 @@ help:
 	@echo "Cluster add-ons (helmfile, see docs/helmfile-deploy.md):"
 	@echo "  make helm-deps          - Install the helm plugins helmfile needs (once per machine)"
 	@echo "  make helm-bootstrap     - Gateway API CRDs + PriorityClasses + chart CRDs (run before helm-apply)"
-	@echo "  make helm-crds          - Apply the console chart's crds/; part of helm-bootstrap, and what an upgrade needs"
+	@echo "  make helm-crds          - Apply every chart's crds/; part of helm-bootstrap, and what an upgrade needs"
 	@echo "  make helm-diff          - Show what helm-apply would change"
 	@echo "  make helm-apply         - Converge the cluster onto helmfile.yaml.gotmpl"
 	@echo "  make helm-template      - Render every chart locally, no cluster needed"
@@ -186,35 +186,44 @@ helm-bootstrap:
 	kubectl apply -f scheduler/priority-classes.yaml
 	@$(MAKE) --no-print-directory helm-crds
 
-# The CRDs our charts carry in crds/, applied before anything renders against
-# them. helm installs crds/ on the first install and never again, so upgrading a
-# chart that gained one leaves the cluster without it. Two of ours already carry
-# a presync hook that refuses such an upgrade and tells the operator to apply
-# the CRDs by hand -- console (ReverseProxy, RoleTemplate, Plugin) and autoconfig
-# (ModelFleet, APIConsumer). This does that part, so the run can simply proceed.
+# The CRDs the charts carry in crds/, applied before anything renders against
+# them or watches them. helm installs crds/ on the first install and never
+# again, so a chart that gained a CRD between two versions breaks on upgrade --
+# each in its own way, and none of them says "a CRD is missing":
+#
+#   console 0.3.x  its own ReverseProxy has no CRD, so the release cannot be
+#                  rendered at all and the run dies there
+#   autoconfig     ModelFleet and APIConsumer; its presync hook refuses the
+#                  upgrade and asks for them to be applied by hand
+#   lws 0.11.1     DisaggregatedSetRoleScaler; helm reports success and the
+#                  controller CrashLoopBackOffs on "timed out waiting for cache
+#                  to be synced", naming neither chart nor CRD
+#
+# lws is an upstream chart, so this is helm's behaviour rather than anything a
+# chart of ours does, and the only scope that holds is every release. A chart
+# without crds/ is a no-op, so being thorough costs a chart pull.
 #
 # It is a step of its own, and part of helm-bootstrap, because a presync hook is
 # too late: `helmfile apply` renders and diffs every release before it runs any
-# hook, and a chart whose own CR has no CRD cannot be rendered -- the console's
-# upgrade dies there, before its hook can say why.
+# hook, so the console's render fails before its own hook can explain itself.
 #
-# Safe to repeat; applying a CRD that is already current changes nothing. The
-# chart reference comes from helmfile, so an offline install reads the same
-# local .tgz the release does. Upstream charts are left alone: they ship their
-# CRDs on their own terms.
-#
-# A chart of ours that gains a CRD goes in this list, next to its check hook.
-# (`- chart:` with the dash: helmfile build repeats a bare `chart:` under labels.)
-CRD_RELEASES ?= console autoconfig
-
+# Safe to repeat; applying a CRD that is already current changes nothing. Chart
+# references come from helmfile, so an offline install reads the same local .tgz
+# the releases do. CRD_RELEASES narrows it to charts matching those words.
 helm-crds:
-	@for r in $(CRD_RELEASES); do \
-	  b=$$(helmfile $(HELMFILE_ARGS) -l name=$$r build 2>/dev/null); \
-	  ref=$$(printf '%s\n' "$$b" | awk '/^ *- chart: /{print $$3; exit}'); \
-	  ver=$$(printf '%s\n' "$$b" | awk '/^ *- chart: /{f=1} f&&/^ *version: /{gsub(/"/, "", $$2); print $$2; exit}'); \
-	  if [ -z "$$ref" ]; then echo "helm-crds: $$r is not in this environment, skipping"; \
-	  else echo "helm-crds: $$r ($$ref)"; sh script/apply-crds.sh "$$ref" "$$ver"; fi; \
-	done
+	@sel='$(CRD_RELEASES)'; \
+	helmfile $(HELMFILE_ARGS) build 2>/dev/null \
+	| awk '/^ *- chart: /{r=$$3} r!="" && /^ *version: /{gsub(/"/, "", $$2); print r "|" $$2; r=""}' \
+	| sort -u \
+	| while IFS='|' read -r ref ver; do \
+	    [ -n "$$ref" ] || continue; \
+	    if [ -n "$$sel" ]; then \
+	      hit=0; for n in $$sel; do case "$$ref" in *"$$n"*) hit=1 ;; esac; done; \
+	      [ "$$hit" = 1 ] || continue; \
+	    fi; \
+	    echo "helm-crds: $$ref $$ver"; \
+	    sh script/apply-crds.sh "$$ref" "$$ver" || exit 1; \
+	  done
 
 # --skip-diff-on-install on both targets below: a diff renders each release
 # against the API as it is when the run starts, so a chart that references a CRD
