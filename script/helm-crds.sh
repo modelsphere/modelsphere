@@ -18,8 +18,9 @@ fi
 
 charts=$(mktemp)
 parsed=$(mktemp)
+filtered=$(mktemp)
 status=$(mktemp)
-clean() { rm -f "$charts" "$parsed" "$status"; }
+clean() { rm -f "$charts" "$parsed" "$filtered" "$status"; }
 trap clean EXIT
 
 if ! command -v python3 >/dev/null 2>&1; then
@@ -45,15 +46,15 @@ sort -u "$parsed" > "$charts"
 # same charts. set -f: the words are split but must not be globbed, or `kube*`
 # would match files in the current directory before it reached the case.
 if [ -n "${CRD_RELEASES:-}" ]; then
-  : > "$parsed"
+  : > "$filtered"
   while read -r ref ver; do
     hit=0
     set -f
     for n in $CRD_RELEASES; do case "$ref" in *"$n"*) hit=1 ;; esac; done
     set +f
-    [ "$hit" = 0 ] || echo "$ref $ver" >> "$parsed"
+    [ "$hit" = 0 ] || echo "$ref $ver" >> "$filtered"
   done < "$charts"
-  cp "$parsed" "$charts"
+  cp "$filtered" "$charts"
   if [ ! -s "$charts" ]; then
     echo "helm-crds: CRD_RELEASES='$CRD_RELEASES' matches no installed chart" >&2
     exit 1
