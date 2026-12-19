@@ -128,6 +128,9 @@ Exposing that outside the cluster is a Gateway, an Ingress or a Service of your 
 
 ## Documentation
 
+What changed in each release is in [CHANGELOG.md](CHANGELOG.md); upgrading an
+existing installation is in [docs/upgrading.md](docs/upgrading.md).
+
 | Document | What is in it |
 |---|---|
 | [`docs/install.md`](docs/install.md) | the complete install: preparing the machines, creating the Kubernetes cluster, and installing the stack on it -- with the air-gapped path and the detail on each step linked from there |

@@ -20,6 +20,7 @@ Run what the change touches:
 | a playbook or a role | `ansible-playbook --syntax-check`, and `ansible -i inventory.ini.example --list-hosts all` if you touched the inventory contract |
 | `script/*.sh` | `bash -n`, and the script's own test if it has one (`script/test_node_prep_rdma.sh` is the pattern: a fake sysfs tree, no hardware) |
 | the stack's serving path (releases `environments/kind.yaml` installs) | `make test-e2e-kind` — kind, `helmfile -e kind apply` and the specs in [`test/e2e/kind`](test/e2e/kind/README.md); `KIND_PROFILE=cilium` runs them on cilium without kube-proxy. The `e2e-kind` workflow runs both profiles on every pull request |
+| anything a user of the stack would notice | an entry under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) sections. A change that needs action on upgrade gets that step in [`docs/upgrading.md`](docs/upgrading.md); mark it **BREAKING** only if skipping the step loses data or interrupts service |
 | documentation | check that every relative link still resolves, including `#anchors` — moving a section breaks links pointing into it, silently |
 
 A change that cannot be checked by any of these is worth saying so in the pull
@@ -39,6 +40,26 @@ were checks that reported success on a tree they were not actually reading.
 
 Commit messages and code comments are in English: the repository is public, and
 a comment nobody can read is a comment nobody maintains.
+
+## Releasing
+
+Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html); the
+current one is in [`VERSION`](VERSION).
+
+1. Open a pull request that sets `VERSION` to the new version, renames
+   `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD` with a fresh
+   empty `## [Unreleased]` above it, and updates the link references at the end
+   of the file. If any change needs action on upgrade, `docs/upgrading.md` gets a
+   section for this version.
+2. After it merges, tag the merge commit and push the tag:
+   `git tag vX.Y.Z <commit> && git push origin vX.Y.Z`.
+   A prerelease (`vX.Y.Z-rc1`) works the same way: `VERSION` and the
+   changelog heading carry the full `X.Y.Z-rc1`, and the release is marked as a
+   prerelease.
+3. The `release` workflow publishes the GitHub release with that version's
+   changelog section as its notes. It refuses a tag that `VERSION` or
+   `CHANGELOG.md` does not carry; `sh script/release_notes.sh vX.Y.Z VERSION
+   CHANGELOG.md` runs the same check locally.
 
 ## License
 

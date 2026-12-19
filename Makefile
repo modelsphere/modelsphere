@@ -48,7 +48,7 @@ HELMFILE_ARGS = -f helmfile.yaml.gotmpl -e $(ENV) $(if $(filter true 1 yes,$(INT
 HELMFILE_PART_ARGS = -f helmfile.yaml.gotmpl -e $(ENV) $(if $(filter true 1 yes,$(INTERACTIVE)),--interactive,) $(if $(SKIP_REFRESH),--skip-refresh,) $(if $(SKIP_DEPS),--skip-deps,) $(foreach f,$(MODELS),--state-values-file $(f))
 
 help:
-	@echo "Available commands:"
+	@echo "ModelSphere $$(cat VERSION) -- available commands:"
 	@echo "  make setup-k8s-online   - Run K8s setup tasks requiring outbound network access"
 	@echo "  make setup-k8s-offline  - Run K8s local/offline configuration tasks"
 	@echo "  make setup-offline-node REGISTRY=<host:port> MODE=<mirror|rewrite> - Configure nodes for an air-gapped registry"
