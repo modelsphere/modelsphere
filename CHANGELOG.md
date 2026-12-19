@@ -8,7 +8,7 @@ The version of the tree is in [`VERSION`](VERSION); releases are tagged `vX.Y.Z`
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-18
+## [0.2.0] - 2026-12-19
 
 Upgrading from 0.1.0 needs a few steps before `make helm-apply`; see
 [docs/upgrading.md](https://github.com/modelsphere/modelsphere/blob/v0.2.0/docs/upgrading.md).

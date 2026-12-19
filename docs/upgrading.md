@@ -7,7 +7,7 @@ installed it, but a cluster installed from 0.1.0 needs the steps below first.
 Skipping them does not fail loudly: a missing CRD shows up as a release that will
 not render, or as a controller that crash-loops while helm reports success.
 
-What changed, and why, is in the [changelog](../CHANGELOG.md#020---2026-12-18).
+What changed, and why, is in the [changelog](../CHANGELOG.md#020---2026-12-19).
 
 ### 1. Check what the environment will remove
 
