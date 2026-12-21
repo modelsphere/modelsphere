@@ -8,9 +8,11 @@
 #   H3QueueOldestTaskStuck  最老任务年龄 > 1 小时(queued / running 分开报)
 #   H3GPUMemUsageHigh       h3 占用的 GPU 卡显存占用率 > 90%
 # 前两条阈值与 h3 服务侧 2026-09-29 对齐(失败 >2/10m、最老 >1h),非从 monitor 迁移。
-# 下方三个 Phanmovie 告警沿用相同阈值/持续时间。它当前的失败指标是 Retention 存量,
-# 所以失败告警只能报「10 分钟保留失败数净增」,不能伪装成真实失败事件数;最老年龄也
-# 只有全局 ready,没有 H3 的 running 年龄。GPU 显存规则则与 H3 同口径、只替换 namespace。
+# 下方四个 Phanmovie 告警沿用相同阈值/持续时间。0.1.1 起应用已提供分池持久 Counter
+# (phanmovie_pool_jobs_finished_total{pool,status}),PhanmoviePoolFailuresHigh 因此能报
+# 「每池 10 分钟真实新增失败 > 10」;PhanmovieRetainedFailuresIncreased 降级为全局兑底
+# (Retention 存量,只能报净增);最老年龄也只有全局 ready,没有 H3 的 running 年龄。
+# GPU 显存规则则与 H3 同口径、只替换 namespace。
 #
 # ⚠️ metadata.labels 必须带 release: kube-prometheus-stack ——
 #    本集群 Prometheus 的 ruleSelector 就是 matchLabels{release: kube-prometheus-stack},
@@ -134,10 +136,36 @@ spec:
     - name: phanmovie-m1-serving.rules
       interval: 30s
       rules:
+        # 0.1.1 起有了分池持久 Counter phanmovie_pool_jobs_finished_total{pool,status},
+        # 可以直接报「每池 10 分钟真实新增失败 > 10」(warning → 只进 webhook 群,不电话)。
+        # 口径要点:
+        #   · 同池多个 API 副本读同一 DB、报同一值 → 先 max by (namespace,job,pool) 去重,
+        #     再按 pool 取差;两个池(msr_two_stages / ti2vid_two_stages)各自成一条告警。
+        #   · 计数器存数据库、跨 Pod 重启单调 → 用 offset 10m 差值而非 rate(),语义就是
+        #     「窗口内新增个数」,与 H3QueueFailuresHigh 同风格。
+        #   · 只计 status="failed"(含预处理失败);warning(NSFW W1001)是业务拒绝,不计入。
+        #   · for=2m:差值一旦过 10 会保持到失败滑出窗口(≥10 分钟),2m 只挡单次抓取毛刺。
+        # 已知盲区(与 H3 同理):某池 failed series 刚出现(不满 10m)时 offset 取不到值,
+        # 首批失败漏报;series 老化后自愈。
+        - alert: PhanmoviePoolFailuresHigh
+          expr: |
+            (sum by (namespace, pool) (max by (namespace, job, pool) (
+               phanmovie_pool_jobs_finished_total{namespace="phanmovie-m1", status="failed"}))
+              - sum by (namespace, pool) (max by (namespace, job, pool) (
+               phanmovie_pool_jobs_finished_total{namespace="phanmovie-m1", status="failed"} offset 10m)))
+              > 10
+          for: 2m
+          labels:
+            severity: warning
+            channel: infra
+          annotations:
+            summary: "Phanmovie {{ $labels.pool }} 10 分钟内新增 {{ $value | printf \"%.0f\" }} 个失败任务"
+            description: "该池近 10 分钟进入 failed 终态的任务超过 10 个(含预处理失败,不含 NSFW warning)。计数器存共享 DB,跨 Pod 重启单调;若该池此前从未失败过(series 不满 10 分钟),首批失败会被漏报,属一次性盲区。Dashboard: Phanmovie M1 → 任务量/当前状态。"
+
         # 与 H3 相同的 10m 窗口和 >2 阈值,但语义只能是「保留失败数净增」。
-        # Retention 清理会让 Gauge 下降,因此同期发生的新失败可能被清理抵消而漏报;
-        # 必须等应用提供持久化完成事件 Counter 后,才能升级为真实新增失败告警。
-        # 这种写法不会在 6 个失败长期不变时持续报警;只有净增超过 2 才触发。
+        # 注: PhanmoviePoolFailuresHigh 已能提供分池真实新增失败,本规则作为
+        # 全局兑底保留(retained_failures 覆盖所有 pool 合计),两者重叠时优先看分池告警。
+        # Retention 清理会让 Gauge 下降,因此同期发生的新失败可能被清理抵消而漏报。
         - alert: PhanmovieRetainedFailuresIncreased
           expr: |
             (max(phanmovie_retained_failures{namespace="phanmovie-m1"})
