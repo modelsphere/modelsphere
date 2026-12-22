@@ -12,6 +12,8 @@ case "$*" in
       exists) echo cluster.postgresql.cnpg.io/cnpg ;;
       apierror) echo "connection refused" >&2; exit 1 ;;
     esac ;;
+  # app-secret creates the Secret only when this lookup fails. If it ever decides
+  # some other way, the write count of the `fresh` case below has to be re-derived.
   *"get secret"*) exit 1 ;;
   "get crd"*) [ "$CASE" != nocrd ] ;;
   "get storageclass"*) [ "$CASE" != nosc ] ;;

@@ -59,6 +59,9 @@ What it does not do:
   `make backup-now` (step 5 below explains why it cannot be skipped).
 - **Touch an existing database.** A change to `cluster/` or `pooler/` still goes through
   `make cluster` / `make pooler`.
+- **Preserve hand-set helm values.** Over a manual install, both releases are upgraded in place
+  to the versions in `environments/default.yaml` with the values `make install` uses; anything
+  else set by hand is dropped. Look at `make helm-diff` first.
 - **Uninstall.** Setting the switch back to `false` leaves everything running.
 - **Work offline.** It is refused under `registryMode: rewrite` and `mirror`.
 

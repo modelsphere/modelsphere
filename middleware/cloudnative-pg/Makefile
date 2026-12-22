@@ -129,6 +129,11 @@ init-db:
 	  echo "database created. Once 'make status' shows 3/3 healthy, run 'make backup-now': until then it has no base backup to restore from"; \
 	fi
 
+# Runs preflight and init-db against a fake kubectl; needs no cluster.
+.PHONY: test
+test:
+	./test_init_db.sh
+
 status:
 	kubectl -n ${DB_NS} get cluster,pod,pvc -l cnpg.io/cluster=cnpg
 	@echo
