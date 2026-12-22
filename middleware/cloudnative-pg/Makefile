@@ -56,9 +56,10 @@ plugin:
 	     barman-cloud oci://ghcr.io/cloudnative-pg/charts/plugin-barman-cloud --version ${PLUGIN_VERSION} --wait
 
 # ── 业务账号 ──────────────────────────────────────────────────────────
-# CNPG bootstrap 用的 h3 凭证。Secret 名【故意】等于 RW Service 名(cnpg-rw):
-# H3 chart 用同一个字段表示「去哪读密码」和「连哪个主机」,同名之后它不用改 chart
-# 就能指过来。
+# The h3 credentials CNPG bootstraps with. The Secret is named after the direct
+# Service (cnpg-rw) because H3 charts from before `database.fromSecret.host` read
+# the host out of that name. Current charts do not, and default to the pooler;
+# the name stays because running releases and their RBAC refer to it.
 #
 # 密码来源:显式传入 > 随机生成。
 #   APP_PASSWORD=xxx make app-secret     # 已有业务要沿用原密码时用
@@ -90,8 +91,9 @@ app-secret:
 	fi
 
 .PHONY: app-uri
+# Prints the connection string through the pooler, password included in clear text.
 app-uri:
-	@echo "postgresql://${APP_USER}:$$(kubectl -n ${DB_NS} get secret ${CL_SECRET} -o jsonpath='{.data.password}' | base64 -d)@${CL}-rw.${DB_NS}.svc.cluster.local:5432/${APP_DB}"
+	@echo "postgresql://${APP_USER}:$$(kubectl -n ${DB_NS} get secret ${CL_SECRET} -o jsonpath='{.data.password}' | base64 -d)@${CL}-pooler-rw.${DB_NS}.svc.cluster.local:5432/${APP_DB}"
 
 # ── 数据库实例 ────────────────────────────────────────────────────────
 # 先 dry 看一眼再 apply(服务端 dry-run 会跑 CRD 校验和 webhook,能提前发现

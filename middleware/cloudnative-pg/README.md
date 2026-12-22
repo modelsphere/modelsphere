@@ -120,20 +120,11 @@ Skipped if it already exists: changing this Secret after initdb does **not** cha
 password inside the database, it only makes the Secret and the database diverge and the
 application's authentication fail.
 
-This Secret's name is **deliberately the same as the RW Service name, `cnpg-rw`**: the H3
-chart's `database.fromSecret.name` is a single field that means both "where to read the
-password from" and "which host to connect to", and if the two names differ it cannot assemble
-a correct DSN. With the names matching, the H3 side only needs:
-
-```yaml
-database:
-  fromSecret:
-    name: cnpg-rw
-    passwordKey: password
-```
-
-and its chart needs no change. (The Secrets CNPG creates itself are `cnpg-{ca,replication,server}`,
-which do not take `-rw`.)
+This Secret is named `cnpg-rw`, like the direct Service, for historical reasons: older H3 charts
+took the database host from the Secret's name. Keep the name, since running releases refer to it.
+The current H3 chart reads the password from it and connects through `cnpg-pooler-rw` with its
+default values; `database.fromSecret.host` overrides the address. (The Secrets CNPG creates
+itself are `cnpg-{ca,replication,server}`, which do not take `-rw`.)
 
 ⚠️ This Secret is **only read during the first initdb**; changing it after the database is
 created does not change the password inside the database.
@@ -206,6 +197,9 @@ string:
 # ⚠️ Once bootstrap.initdb.secret is set, CNPG does **not** generate the cnpg-app Secret
 #    — it uses the cnpg-rw we gave it. Reading cnpg-app returns NotFound.
 kubectl -n middleware get secret cnpg-rw -o jsonpath='{.data.password}' | base64 -d; echo
+
+# Or the whole string at once. It prints the password: not for a shared terminal or a CI log.
+make app-uri
 ```
 
 ## Connection pooler (PgBouncer)
