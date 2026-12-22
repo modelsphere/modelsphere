@@ -357,6 +357,15 @@ enabled:
                                   # all; scheduler/volcano/pdb.yaml adds one per
                                   # component, applied after the release syncs.
 
+# ---------------------------------------------------------------- PostgreSQL
+# Extra helm values for the two releases of enabled.cloudnativePg. Before turning
+# the switch on over a manual install, copy in whatever `helm get values` shows
+# beyond middleware/cloudnative-pg/overrides.yaml. The plugin's sidecarImage runs
+# inside the database pods, so losing an override of it can restart them.
+cloudnativePg:
+  operatorOverrides: {}
+  pluginOverrides: {}             # e.g. {image: {registry: ...}, sidecarImage: {registry: ...}}
+
 # ---------------------------------------------------------------- cilium
 # Rendered by cni/overrides.yaml.gotmpl. Only the keys that legitimately differ
 # per cluster live here; the stack-wide decisions (kubeProxyReplacement, the

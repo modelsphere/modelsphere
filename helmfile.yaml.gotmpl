@@ -732,6 +732,9 @@ releases:
       part: infra
     values:
       - middleware/cloudnative-pg/overrides.yaml
+{{- with dig "cloudnativePg" "operatorOverrides" nil .Values }}
+      - {{ toJson . }}
+{{- end }}
     hooks:
       - events: ["presync"]
         showlogs: true
@@ -748,6 +751,10 @@ releases:
     labels:
       tier: middleware
       part: infra
+{{- with dig "cloudnativePg" "pluginOverrides" nil .Values }}
+    values:
+      - {{ toJson . }}
+{{- end }}
     # Creates the database when there is none and leaves an existing one alone:
     # an apply must never be what restarts a running PostgreSQL. A postsync hook
     # only runs when the release changed, so if this fails, run it by hand.

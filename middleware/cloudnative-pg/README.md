@@ -61,7 +61,10 @@ What it does not do:
   `make cluster` / `make pooler`.
 - **Preserve hand-set helm values.** Over a manual install, both releases are upgraded in place
   to the versions in `environments/default.yaml` with the values `make install` uses; anything
-  else set by hand is dropped. Look at `make helm-diff` first.
+  else set by hand is dropped. Copy it into `cloudnativePg.operatorOverrides` /
+  `cloudnativePg.pluginOverrides` in the environment file and look at `make helm-diff` first.
+  The plugin's `sidecarImage` matters most: it runs inside the database pods, so changing it can
+  restart them.
 - **Uninstall.** Setting the switch back to `false` leaves everything running.
 - **Work offline.** It is refused under `registryMode: rewrite` and `mirror`.
 
