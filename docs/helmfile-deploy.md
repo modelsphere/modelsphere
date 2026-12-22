@@ -359,7 +359,7 @@ the cluster complete rather than complete-except-for-a-kubectl-step.
 | `kubectl apply -f nvidia/network-operator/nic-cluster-policy.yaml` | `network-operator` | postsync | `enabled.nicClusterPolicy` (**off**) |
 | `kubectl apply -f scheduler/volcano/pdb.yaml` | `volcano` | postsync | `enabled.volcanoPdb` |
 | `kubectl apply --server-side -k observability/prom-stack/dashboards/` | `kube-prometheus-stack` | postsync | `enabled.llmDashboards` |
-| `make -C middleware/cloudnative-pg init-db` (creates the database only if there is none) | `barman-cloud` | postsync | `enabled.cloudnativePg` (**off**) |
+| `make -C middleware/cloudnative-pg init-db` (creates the database and its pooler where missing) | `barman-cloud` | postsync | `enabled.cloudnativePg` (**off**) |
 
 Four more hooks are checks rather than manifests, and they fail the release
 rather than fix anything: cilium's presync `kubectl get crd

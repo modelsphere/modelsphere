@@ -9,7 +9,8 @@
 # 分开的理由:operator 升级、插件升级、数据库变更(实例数/资源/备份策略)、连接池
 # 是四件互不相干的事。塞进一个 helm release 会导致改一行资源就顺带滚 operator。
 #
-# 首次安装顺序: setup → plugin → app-secret → cluster → pooler
+# `make install` runs all of it in order: preflight → setup → plugin → init-db
+# (init-db = app-secret → cluster → pooler, each only when missing).
 
 VERSION        ?= 0.29.0     # operator chart(appVersion 1.30.0)
 # When bumping VERSION: also bump the digest-pinned PgBouncer image in pooler/pooler.yaml
@@ -17,7 +18,9 @@ VERSION        ?= 0.29.0     # operator chart(appVersion 1.30.0)
 PLUGIN_VERSION ?= 0.8.0      # barman-cloud plugin chart(appVersion v0.15.0)
 NS             ?= cnpg-system
 DB_NS          ?= middleware
-CL             ?= cnpg       # Cluster 名(与 cluster/cluster.yaml 一致)
+# Cluster 名(与 cluster/cluster.yaml 一致). No comment on the line itself: the blanks
+# before it would become part of the value and break names built from it.
+CL             ?= cnpg
 CL_SECRET      ?= cnpg-rw    # bootstrap 凭证,故意与 RW Service 同名(见 cluster.yaml)
 # 首个使用者是 H3。要加别的业务:改这两个变量再跑 app-secret,库本身在
 # cluster.yaml 的 bootstrap.initdb 里声明(或用 Database CRD 增量加)。
@@ -30,20 +33,27 @@ APP_DB         ?= minimaxh3
 
 # ── operator ──────────────────────────────────────────────────────────
 
-# operator 和插件顺序固定、装的时候总是一起跑,合一个入口省事;
-# 但仍保留两个独立 target —— 之后单独升级插件时用得上。
-install: setup plugin
+# Everything, pooler included. On a cluster that already has the database this
+# upgrades the operator and the plugin, leaves the database alone and adds the
+# pooler if it is missing. A recipe rather than prerequisites: with `make -j`,
+# prerequisites would run at the same time.
+# setup and plugin stay separate targets, for upgrading one of them alone.
+install:
+	$(MAKE) --no-print-directory preflight
+	$(MAKE) --no-print-directory setup
+	$(MAKE) --no-print-directory plugin
+	$(MAKE) --no-print-directory init-db
 
 setup:
 	helm upgrade --install --namespace ${NS} --create-namespace \
-	     cnpg oci://ghcr.io/cloudnative-pg/charts/cloudnative-pg --version ${VERSION} -f ./overrides.yaml
+	     cnpg oci://ghcr.io/cloudnative-pg/charts/cloudnative-pg --version ${VERSION} -f ./overrides.yaml --wait
 
 # ── 备份插件 ──────────────────────────────────────────────────────────
 # 装在 operator 同 ns:插件的 Service 名和证书 SAN 是写死的,operator 按固定
 # 名字找它。
 plugin:
 	helm upgrade --install --namespace ${NS} \
-	     barman-cloud oci://ghcr.io/cloudnative-pg/charts/plugin-barman-cloud --version ${PLUGIN_VERSION}
+	     barman-cloud oci://ghcr.io/cloudnative-pg/charts/plugin-barman-cloud --version ${PLUGIN_VERSION} --wait
 
 # ── 业务账号 ──────────────────────────────────────────────────────────
 # CNPG bootstrap 用的 h3 凭证。Secret 名【故意】等于 RW Service 名(cnpg-rw):
@@ -103,7 +113,7 @@ pooler-dry:
 pooler:
 	kubectl apply -n ${DB_NS} -f ./pooler/
 
-# ── helmfile entry points (enabled.cloudnativePg) ─────────────────────
+# ── Used by `make install` and by helmfile (enabled.cloudnativePg) ─────
 # Checked before anything is installed: a missing CRD fails the plugin's install
 # half way, and a missing StorageClass only shows up as pods that stay Pending.
 .PHONY: preflight init-db
@@ -114,19 +124,25 @@ preflight:
 	@kubectl get storageclass ceph-block ceph-bucket >/dev/null || { \
 	  echo "cloudnative-pg needs the ceph-block and ceph-bucket StorageClasses"; exit 1; }
 
-# First install only. An existing Cluster is left alone, its Pooler included:
-# changing a running database stays a deliberate `make cluster`. A failed lookup
-# must stop here, not count as "no database yet".
+# Creates what is missing and re-applies nothing: changing a running database or
+# its pooler stays a deliberate `make cluster` / `make pooler`. Adding a Pooler
+# to an existing database restarts nothing. A failed lookup must stop here, not
+# count as "not there yet".
 init-db:
-	@found=$$(kubectl -n ${DB_NS} get clusters.postgresql.cnpg.io ${CL} --ignore-not-found -o name) || exit 1; \
-	if [ -n "$$found" ]; then \
-	  echo "the database already exists, leaving it alone (change it with: make cluster / make pooler)"; \
+	@db=$$(kubectl -n ${DB_NS} get clusters.postgresql.cnpg.io ${CL} --ignore-not-found -o name) || exit 1; \
+	if [ -n "$$db" ]; then \
+	  echo "database: already exists, left alone (change it with: make cluster)"; \
 	else \
 	  kubectl create namespace ${DB_NS} --dry-run=client -o yaml | kubectl apply -f - && \
 	  $(MAKE) --no-print-directory app-secret && \
 	  $(MAKE) --no-print-directory cluster && \
-	  $(MAKE) --no-print-directory pooler && \
-	  echo "database created. Once 'make status' shows 3/3 healthy, run 'make backup-now': until then it has no base backup to restore from"; \
+	  echo "database: created. Once 'make status' shows 3/3 healthy, run 'make backup-now': until then it has no base backup to restore from" || exit 1; \
+	fi; \
+	pooler=$$(kubectl -n ${DB_NS} get poolers.postgresql.cnpg.io ${CL}-pooler-rw --ignore-not-found -o name) || exit 1; \
+	if [ -n "$$pooler" ]; then \
+	  echo "pooler: already exists, left alone (change it with: make pooler)"; \
+	else \
+	  $(MAKE) --no-print-directory pooler; \
 	fi
 
 # Runs preflight and init-db against a fake kubectl; needs no cluster.

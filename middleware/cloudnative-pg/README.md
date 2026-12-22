@@ -51,17 +51,18 @@ enabled:
   cloudnativePg: true
 ```
 
-`make helm-apply` then installs the operator and the backup plugin and, if there is no
-`Cluster` named `cnpg` in the `middleware` namespace, creates the namespace, the credentials, the database and its pooler.
+`make helm-apply` then installs the operator and the backup plugin, and creates whatever is
+missing in the `middleware` namespace: the credentials and the database (`cnpg`), and its
+pooler (`cnpg-pooler-rw`).
 What it does not do:
 
 - **Take the first base backup.** Run `make status` until 3/3 is healthy, then
-  `make backup-now` (step 5 below explains why it cannot be skipped).
+  `make backup-now` (it cannot be skipped, see below).
 - **Touch an existing database.** A change to `cluster/` or `pooler/` still goes through
   `make cluster` / `make pooler`.
 - **Preserve hand-set helm values.** Over a manual install, both releases are upgraded in place
   to the versions in `environments/default.yaml` with the values `make install` uses; anything
-  else set by hand is dropped. Copy it into `cloudnativePg.operatorOverrides` /
+  else set by hand is dropped, and a list in an override replaces the whole list. Copy it into `cloudnativePg.operatorOverrides` /
   `cloudnativePg.pluginOverrides` in the environment file and look at `make helm-diff` first.
   The plugin's `sidecarImage` matters most: it runs inside the database pods, so changing it can
   restart them.
@@ -70,27 +71,30 @@ What it does not do:
 
 If creating the database fails after the plugin is installed, fix the cause and run
 `make init-db` here: helmfile does not repeat the hook for a release that did not change.
-A database that is only partly created (`Cluster` there, pooler missing) needs `make pooler`.
 
 ## Install by hand
 
-The order cannot be changed (the Cluster needs the plugin's CRDs):
-
 ```bash
 cd middleware/cloudnative-pg
-make install                      # 1. operator + barman-cloud backup plugin
-make app-secret                   # 2. application credentials (see below)
-make cluster-dry && make cluster  # 3. bucket + ObjectStore + Cluster
-make status                       # wait for 3/3 healthy
-make pooler                       # 4. PgBouncer in front of the primary (see below)
-make backup-now                   # 5. take a base backup right away (do not skip; see below)
+make install      # operator, backup plugin, credentials, database, PgBouncer pooler
+make status       # wait for 3/3 healthy
+make backup-now   # take a base backup right away (do not skip; see below)
 ```
 
-Steps 4 and 5 are independent of each other: `make pooler` only applies the `Pooler`, so there is
-no reason to wait for the PgBouncer pods to be Ready before taking the base backup. Take the
-backup first if the pods are slow to start.
+`make install` checks the prerequisites, then runs these in a fixed order (the Cluster needs
+the plugin's CRDs). Each is also a target of its own:
 
-**Step 5 cannot be skipped**: the first automatic base backup only happens at 03:00 that day,
+| Target | What | `make install` on a cluster that already has it |
+|---|---|---|
+| `setup`, `plugin` | operator, barman-cloud backup plugin | upgrades in place |
+| `app-secret` | application credentials (see below) | leaves it alone |
+| `cluster` | bucket + ObjectStore + Cluster | leaves it alone |
+| `pooler` | PgBouncer in front of the primary (see below) | leaves it alone |
+
+`setup` and `plugin` drop helm values that were set by hand and are not in the Makefile or
+`overrides.yaml`.
+
+**`make backup-now` cannot be skipped**: the first automatic base backup only happens at 03:00 that day,
 and until then there is nothing but continuous WAL archiving — and **WAL without a base backup
 is orphaned**. PITR needs "one base backup plus the WAL replayed from it"; without the former
 there is nothing to recover. Between the install and the first automatic backup, this database
@@ -100,16 +104,12 @@ effectively has no usable backup.
 kubectl -n middleware get backup   # wait for phase=completed (about 2 minutes)
 ```
 
-`make install` = `setup` (operator) + `plugin` (backup plugin). Their order is fixed and they
-are always run together at install time; to upgrade only the plugin later, `make plugin` on its
-own still works.
-
 `make app-secret` creates the application credentials used by the CNPG bootstrap (`h3` by
 default; change `APP_USER`). Password source: **explicitly passed in > randomly generated**.
 
 ```bash
-APP_PASSWORD=xxx make app-secret   # an existing workload keeping its original password
-make app-secret                    # fresh deployment, random 24 characters
+APP_PASSWORD=xxx make install   # an existing workload keeping its original password
+make install                    # fresh deployment, random 24 characters
 ```
 
 **Do not add a "copy from some existing Secret in the cluster" branch** — when the name
@@ -187,11 +187,12 @@ is managed by `cluster/podmonitor.yaml` instead.
 
 ## Connecting
 
-Three Services, chosen by purpose. **Do not connect to a Pod directly** (the primary moves):
+Four Services, chosen by purpose. **Do not connect to a Pod directly** (the primary moves):
 
 | Service | Purpose |
 |---|---|
-| `cnpg-rw.middleware.svc` | primary, read-write — this is the one workloads use |
+| `cnpg-pooler-rw.middleware.svc` | primary, read-write, through PgBouncer — **the default for applications** |
+| `cnpg-rw.middleware.svc` | primary, read-write, direct — for a workload that keeps session state (see [Connection pooler](#connection-pooler-pgbouncer)) |
 | `cnpg-ro.middleware.svc` | round-robin over read-only replicas |
 | `cnpg-r.middleware.svc`  | round-robin over any instance |
 
@@ -200,7 +201,7 @@ string:
 
 ```bash
 # The connection string looks like (the password is decided by make app-secret; see the "Install" section):
-#   postgresql://h3:<pw>@cnpg-rw.middleware.svc.cluster.local:5432/minimaxh3
+#   postgresql://h3:<pw>@cnpg-pooler-rw.middleware.svc.cluster.local:5432/minimaxh3
 #
 # ⚠️ Once bootstrap.initdb.secret is set, CNPG does **not** generate the cnpg-app Secret
 #    — it uses the cnpg-rw we gave it. Reading cnpg-app returns NotFound.
@@ -216,7 +217,7 @@ transaction mode, always pointing at the current primary.
 |---|---|
 | `cnpg-pooler-rw.middleware.svc` | primary through PgBouncer — for workloads that keep many idle pooled connections |
 
-**Installed by default** (step 4 above), so that every application chart can point at one
+**Installed by default** (by `make install`), so that every application chart can point at one
 address without each cluster having to be checked first. An idle Pooler holds zero server
 connections and costs two small pods, so installing it where nothing uses it is cheap.
 
