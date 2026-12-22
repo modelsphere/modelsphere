@@ -149,18 +149,16 @@ spec:
             summary: "Mooncake etcd member {{ $labels.instance }} has no leader"
             description: "Without a leader there is no master election and no oplog write path."
 
-        # The trailing clause requires the targets to exist. Without it this critical rule -- and
-        # MooncakeNoServingMaster below -- fire on any cluster that simply has no Mooncake, i.e. a
-        # phone page for an absent dependency. "No targets" is reported by the scrape group above,
-        # as a warning, which is the correct severity for a monitoring gap.
+        # Majority of the configured members, whatever the cluster size. With no targets the right
+        # side is empty and this stays silent; the scrape group reports that as a warning.
         - alert: MooncakeEtcdQuorumAtRisk
           expr: |
-            (count(up{job="mooncake-etcd"} == 1) or vector(0)) < 2
-            and count(up{job="mooncake-etcd"}) > 0
+            (count(up{job="mooncake-etcd"} == 1) or vector(0))
+              < floor(count(up{job="mooncake-etcd"}) / 2) + 1
           for: 2m
           labels: {severity: critical, channel: infra}
           annotations:
-            summary: "Mooncake etcd has fewer than 2 of 3 members up: no quorum, master election and writes stop"
+            summary: "Mooncake etcd has only {{ $value }} member(s) up: no quorum, master election and writes stop"
 
         - alert: MooncakeEtcdSlowFsync
           expr: histogram_quantile(0.99, sum by (instance, le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{job="mooncake-etcd"}[10m]))) > 0.05
@@ -375,15 +373,15 @@ spec:
 
         # Evictions that are attempted but do not succeed mean the pool cannot make room, so
         # allocation failures follow. Attempted == successful on a healthy master, so this is a
-        # zero baseline.
+        # zero baseline; the 5% margin absorbs evictions still in flight at scrape time.
         - alert: MooncakeEvictionFailing
           expr: |
-            sum(rate(master_attempted_evictions_total{job="mooncake-master"}[15m]))
-            - sum(rate(master_successful_evictions_total{job="mooncake-master"}[15m])) > 0
+            1 - sum(rate(master_successful_evictions_total{job="mooncake-master"}[15m]))
+              / sum(rate(master_attempted_evictions_total{job="mooncake-master"}[15m])) > 0.05
           for: 15m
           labels: {severity: warning, channel: infra}
           annotations:
-            summary: "Mooncake evictions are being attempted but not completing"
+            summary: "{{ $value | humanizePercentage }} of Mooncake evictions are not completing"
             description: "The pool cannot free space; allocation failures and write backpressure follow."
 
         # Allocation failures are backpressure, not breakage -- which is exactly why they are
@@ -483,27 +481,33 @@ spec:
     - name: mooncake-l3.snapshot
       interval: 30s
       rules:
-        # `A and (B == 1)` keeps only the instance actually snapshotting. If NO instance reports
-        # active=1 -- the standby died, lost the lease, or came up without the flag -- the series
-        # is empty, and `or vector(1e9)` fires instead of the alert silently disappearing. That is
-        # the whole point. The oplog gate is applied on the outside so this still works when the
-        # inner series is empty.
+        # Empty when no instance is snapshotting; MooncakeNoSnapshotter covers that case, so "the
+        # detector has no input" never looks like "nothing is wrong".
         - alert: MooncakeSnapshotStalled
           expr: |
-            (
-              (max(ha_snapshot_latest_age_seconds{job="mooncake-master"} and ha_snapshot_active{job="mooncake-master"} == 1) or vector(1000000000)) > 1800
-            )
-            and on() (max(ha_oplog_last_sequence_id{job="mooncake-master"}) > 0)
+            max(ha_snapshot_latest_age_seconds{job="mooncake-master"} and ha_snapshot_active{job="mooncake-master"} == 1) > 1800
+            and max(ha_oplog_last_sequence_id{job="mooncake-master"}) > 0
           for: 10m
           labels: {severity: warning, channel: infra}
           annotations:
-            summary: "Mooncake oplog snapshot is {{ $value | humanizeDuration }} old (interval is 600s)"
+            summary: "Mooncake oplog snapshot is {{ $value | humanizeDuration }} old"
             description: >-
-              Three snapshot intervals missed, or no master is snapshotting at all. While this
-              holds the oplog is not trimmed and etcd grows toward its quota -- roughly 18 h of
-              headroom from steady state. Check the standby's container, that the shared snapshot
-              directory is still mounted and writable on both master hosts, and
-              ha_snapshot_skip_reason / ha_snapshot_errors_total.
+              Three 600s snapshot intervals missed. While this holds the oplog is not trimmed and
+              etcd grows toward its quota. Check that the shared snapshot directory is mounted and
+              writable on every master host, and ha_snapshot_skip_reason / ha_snapshot_errors_total.
+
+        # Snapshots are enabled but nobody is taking them: the standby died, lost the lease, or
+        # there never was one.
+        - alert: MooncakeNoSnapshotter
+          expr: |
+            max(ha_snapshot_active{job="mooncake-master"}) == 0
+            and max(ha_snapshot_enabled{job="mooncake-master"}) == 1
+            and max(ha_oplog_last_sequence_id{job="mooncake-master"}) > 0
+          for: 15m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake oplog snapshots are enabled but no master is taking them"
+            description: "The oplog is not being trimmed, so etcd grows toward its quota. Check the standby master."
 
         # Catches the original failure configuration directly: a redeploy from a script without
         # --enable_oplog_snapshot leaves everything looking healthy until etcd hits NOSPACE hours
@@ -564,4 +568,4 @@ spec:
           labels: {severity: warning, channel: infra}
           annotations:
             summary: "Mooncake snapshot lease keeps being lost between the two masters"
-            description: "Repeated lease loss points at etcd instability or a flapping standby. Check the MooncakeEtcd* alerts and ha_state_transitions_total."
+            description: "Repeated lease loss points at etcd instability or a flapping standby. Check the MooncakeEtcd* alerts and ha_standby_state."
