@@ -60,6 +60,9 @@ What it does not do:
   `make backup-now` (it cannot be skipped, see below).
 - **Touch an existing database.** A change to `cluster/` or `pooler/` still goes through
   `make cluster` / `make pooler`.
+- **Recognise a database under another name.** It looks for the `Cluster` `cnpg` in
+  `middleware` only. If yours is named differently or lives elsewhere, a second 3 x 16Gi database
+  is created next to it, and `make helm-diff` does not show that. Leave the switch off there.
 - **Preserve hand-set helm values.** Over a manual install, both releases are upgraded in place
   to the versions in `environments/default.yaml` with the values `make install` uses; anything
   else set by hand is dropped, and a list in an override replaces the whole list. Copy it into `cloudnativePg.operatorOverrides` /
@@ -90,6 +93,9 @@ the plugin's CRDs). Each is also a target of its own:
 | `app-secret` | application credentials (see below) | leaves it alone |
 | `cluster` | bucket + ObjectStore + Cluster | leaves it alone |
 | `pooler` | PgBouncer in front of the primary (see below) | leaves it alone |
+
+To upgrade only the operator or the plugin, run `make setup` or `make plugin`: they skip the
+prerequisite check, which `make install` fails without the Ceph StorageClasses, for one.
 
 `setup` and `plugin` drop helm values that were set by hand and are not in the Makefile or
 `overrides.yaml`.
