@@ -125,6 +125,8 @@ versions:
   # for the internal-registry one -- so the two cannot drift apart.
   sriovMetricsExporter: "v1.2.0"
   lws: "v0.11.1"
+  cloudnativePg: "0.29.0"         # == VERSION in middleware/cloudnative-pg/Makefile
+  barmanCloud: "0.8.0"            # == PLUGIN_VERSION there
 
   # openresty 0.1.28, bodylog 0.1.19 (app 0.1.19), bodylog-exporter 0.3.8 (app
   # 0.2.15), autoconfig 0.5.0 and swiss 0.7.4 publish linux/arm64 images as well
@@ -242,6 +244,8 @@ namespaces:
   condition2taint: "node-problem-detector"
   alertWebhook: "monitoring"
   higress: higress-system
+  cloudnativePg: cnpg-system      # operator + backup plugin; the database itself is
+                                  # always in `middleware`
 
 # ---------------------------------------------------------------- what to install
 # Anything false here is rendered but not applied. Flip a flag and re-run
@@ -336,6 +340,17 @@ enabled:
 
   condition2taint: false
   alertWebhook: false
+
+  # The shared PostgreSQL in middleware/cloudnative-pg/: operator, backup plugin,
+  # and -- only if the cluster has none yet -- a 3-instance database with its
+  # PgBouncer. Nothing else installed here uses it; turn it on for applications
+  # that need a database (MiniMax H3, for one). It asks for 3 x 16Gi of memory.
+  # Needs cert-manager, the prometheus-operator CRDs and the ceph-block and
+  # ceph-bucket StorageClasses, and stops before installing anything when one is
+  # missing. Upstream mode only: the database images are not in the offline bundle.
+  # Unlike every other switch, turning it back off uninstalls NOTHING, so a
+  # database that was installed by hand is safe while this stays false.
+  cloudnativePg: false
 
   volcano: true
   volcanoPdb: true                # the chart ships no PodDisruptionBudgets at

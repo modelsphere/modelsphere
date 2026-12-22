@@ -421,7 +421,8 @@ diffed or re-applied on its own -- `SELECTOR` is passed to helmfile as `-l`:
 make helm-apply ENV=<env> SELECTOR=name=cilium        # one release
 make helm-apply ENV=<env> SELECTOR=tier=observability # or a group: cni, storage,
                                                       # observability, gpu, llmgate,
-                                                      # operator, scheduler, model
+                                                      # operator, scheduler,
+                                                      # middleware, model
 ```
 
 | Release | `tier` | Whose | Turn it off when | Check it came up |
@@ -442,6 +443,7 @@ make helm-apply ENV=<env> SELECTOR=tier=observability # or a group: cni, storage
 | `descheduler` | `observability` | upstream | you do not want pods moved for you | `kubectl -n kube-system get cronjob descheduler` |
 | `node-problem-detector`, `condition2taint` | `observability` | upstream, ModelSphere | node faults are somebody else's monitoring | `kubectl -n node-problem-detector get ds`, `get deploy condition2taint` |
 | `rook-ceph`, `rook-ceph-cluster`, `ceph-csi-drivers` | `storage` | upstream | the cluster has a StorageClass, or you want none -- **off by default** | `kubectl get sc` |
+| `cnpg`, `barman-cloud` | `middleware` | upstream | no application needs a shared PostgreSQL -- **off by default**, see [its README](../middleware/cloudnative-pg/README.md) | `kubectl -n middleware get cluster` |
 
 Or all at once: `helm list -A` should show every enabled release `deployed`, and
 `kubectl get pods -A` nothing outside `Running`/`Completed`.

@@ -42,7 +42,31 @@ helm upgrade --install --namespace cert-manager --create-namespace \
 `crds.enabled` must be on: cert-manager does not install the CRDs by default, and without them
 the plugin's Issuer/Certificate fail to apply (`no matches for kind`).
 
-## Install
+## Install with helmfile
+
+Off by default. In the cluster's environment file:
+
+```yaml
+enabled:
+  cloudnativePg: true
+```
+
+`make helm-apply` then installs the operator and the backup plugin and, if there is no
+`Cluster` named `cnpg` in the `middleware` namespace, creates the namespace, the credentials, the database and its pooler.
+What it does not do:
+
+- **Take the first base backup.** Run `make status` until 3/3 is healthy, then
+  `make backup-now` (step 5 below explains why it cannot be skipped).
+- **Touch an existing database.** A change to `cluster/` or `pooler/` still goes through
+  `make cluster` / `make pooler`.
+- **Uninstall.** Setting the switch back to `false` leaves everything running.
+- **Work offline.** It is refused under `registryMode: rewrite` and `mirror`.
+
+If creating the database fails after the plugin is installed, fix the cause and run
+`make init-db` here: helmfile does not repeat the hook for a release that did not change.
+A database that is only partly created (`Cluster` there, pooler missing) needs `make pooler`.
+
+## Install by hand
 
 The order cannot be changed (the Cluster needs the plugin's CRDs):
 

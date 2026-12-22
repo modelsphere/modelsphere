@@ -8,6 +8,12 @@ The version of the tree is in [`VERSION`](VERSION); releases are tagged `vX.Y.Z`
 
 ## [Unreleased]
 
+### Added
+
+- **PostgreSQL from helmfile**: `enabled.cloudnativePg` (off by default) installs the
+  CloudNativePG operator and backup plugin and creates the shared database when the
+  cluster has none. Until now `middleware/cloudnative-pg/` could only be installed by hand.
+
 ## [0.2.0] - 2026-12-19
 
 Upgrading from 0.1.0 needs a few steps before `make helm-apply`; see

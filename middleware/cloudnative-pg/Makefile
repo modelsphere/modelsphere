@@ -103,6 +103,32 @@ pooler-dry:
 pooler:
 	kubectl apply -n ${DB_NS} -f ./pooler/
 
+# ── helmfile entry points (enabled.cloudnativePg) ─────────────────────
+# Checked before anything is installed: a missing CRD fails the plugin's install
+# half way, and a missing StorageClass only shows up as pods that stay Pending.
+.PHONY: preflight init-db
+preflight:
+	@kubectl get crd certificates.cert-manager.io issuers.cert-manager.io \
+	  podmonitors.monitoring.coreos.com >/dev/null || { \
+	  echo "cloudnative-pg needs cert-manager and the prometheus-operator CRDs, see README.md"; exit 1; }
+	@kubectl get storageclass ceph-block ceph-bucket >/dev/null || { \
+	  echo "cloudnative-pg needs the ceph-block and ceph-bucket StorageClasses"; exit 1; }
+
+# First install only. An existing Cluster is left alone, its Pooler included:
+# changing a running database stays a deliberate `make cluster`. A failed lookup
+# must stop here, not count as "no database yet".
+init-db:
+	@found=$$(kubectl -n ${DB_NS} get clusters.postgresql.cnpg.io ${CL} --ignore-not-found -o name) || exit 1; \
+	if [ -n "$$found" ]; then \
+	  echo "the database already exists, leaving it alone (change it with: make cluster / make pooler)"; \
+	else \
+	  kubectl create namespace ${DB_NS} --dry-run=client -o yaml | kubectl apply -f - && \
+	  $(MAKE) --no-print-directory app-secret && \
+	  $(MAKE) --no-print-directory cluster && \
+	  $(MAKE) --no-print-directory pooler && \
+	  echo "database created. Once 'make status' shows 3/3 healthy, run 'make backup-now': until then it has no base backup to restore from"; \
+	fi
+
 status:
 	kubectl -n ${DB_NS} get cluster,pod,pvc -l cnpg.io/cluster=cnpg
 	@echo

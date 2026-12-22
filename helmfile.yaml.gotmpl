@@ -133,6 +133,12 @@ environments:
 {{- if and .Values.enabled.higress (not (semverCompare ">=0.5.0-0" (toString .Values.versions.autoconfig))) }}
 {{-   fail (printf "enabled.higress needs autoconfig 0.5.0 or later (versions.autoconfig is %v): earlier releases do not add key-auth's consumer list, and key-auth without it rejects every request on the gateway." .Values.versions.autoconfig) }}
 {{- end }}
+{{- /* The Cluster and Pooler are raw manifests naming ghcr.io images: nothing
+       rewrites those addresses, and the bundle, built from rendered charts,
+       does not carry the images. */}}
+{{- if and .Values.enabled.cloudnativePg (ne $mode "upstream") }}
+{{-   fail (printf "enabled.cloudnativePg needs registryMode: upstream (this is %q): the PostgreSQL and PgBouncer images are neither in the offline bundle nor rewritten. Set enabled.cloudnativePg: false in this environment." $mode) }}
+{{- end }}
 {{- /* swissd deploys from catalog-mirror instead of GitHub Pages. Only with
        the console it serves. */}}
 {{- $catalogMirror := and .Values.enabled.console (dig "enabled" "catalogMirror" false .Values) }}
@@ -698,6 +704,58 @@ releases:
       - nvidia/lws/overrrides.yaml
 {{- if $rewrite }}
       - nvidia/lws/offline-images.yaml.gotmpl
+{{- end }}
+{{- if .Values.enabled.cloudnativePg }}
+
+  # ──────────────────────────────────────────────────────────────── middleware
+  # Shared PostgreSQL. These two are left out of the state when the switch is
+  # off, NOT declared with `installed: false` like the rest: the release names
+  # are the ones middleware/cloudnative-pg/Makefile uses, and `installed: false`
+  # makes the next apply uninstall a release of that name -- the operator of a
+  # database somebody installed by hand.
+  - name: cnpg
+    namespace: {{ .Values.namespaces.cloudnativePg }}
+    chart: oci://ghcr.io/cloudnative-pg/charts/cloudnative-pg
+    version: {{ .Values.versions.cloudnativePg | quote }}
+    # The operator's webhook has to answer before the Cluster is created.
+    wait: true
+    needs:
+      - {{ .Values.namespaces.cilium }}/cilium
+{{- if .Values.enabled.kubePrometheusStack }}
+      - {{ .Values.namespaces.monitoring }}/kube-prometheus-stack
+{{- end }}
+{{- if .Values.enabled.rookCephCluster }}
+      - {{ .Values.namespaces.rook }}/rook-ceph-cluster
+{{- end }}
+    labels:
+      tier: middleware
+      part: infra
+    values:
+      - middleware/cloudnative-pg/overrides.yaml
+    hooks:
+      - events: ["presync"]
+        showlogs: true
+        command: "make"
+        args: ["-C", "middleware/cloudnative-pg", "preflight"]
+
+  - name: barman-cloud
+    namespace: {{ .Values.namespaces.cloudnativePg }}
+    chart: oci://ghcr.io/cloudnative-pg/charts/plugin-barman-cloud
+    version: {{ .Values.versions.barmanCloud | quote }}
+    wait: true
+    needs:
+      - {{ .Values.namespaces.cloudnativePg }}/cnpg
+    labels:
+      tier: middleware
+      part: infra
+    # Creates the database when there is none and leaves an existing one alone:
+    # an apply must never be what restarts a running PostgreSQL. A postsync hook
+    # only runs when the release changed, so if this fails, run it by hand.
+    hooks:
+      - events: ["postsync"]
+        showlogs: true
+        command: "make"
+        args: ["-C", "middleware/cloudnative-pg", "init-db"]
 {{- end }}
 
   - name: openresty
