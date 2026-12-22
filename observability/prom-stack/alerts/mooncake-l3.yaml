@@ -84,13 +84,17 @@ spec:
       interval: 30s
       rules:
         # `up == 0` cannot fire when there is no target at all, and every other rule then goes
-        # quiet while looking healthy.
+        # quiet while looking healthy. Mooncake itself runs outside the cluster, so whether this
+        # site uses it is read from the engines: sglang labels its L3 counters with
+        # storage_backend. Clusters without Mooncake stay silent.
         - alert: MooncakeScrapeMissing
-          expr: absent(up{job="mooncake-master"}) or absent(up{job="mooncake-etcd"})
+          expr: |
+            (absent(up{job="mooncake-master"}) or absent(up{job="mooncake-etcd"}))
+            and on() count(sglang:prefetched_tokens_total{storage_backend="mooncake"}) > 0
           for: 15m
           labels: {severity: warning, channel: infra}
           annotations:
-            summary: "No {{ $labels.job }} scrape target exists: Mooncake alerts are blind"
+            summary: "Engines use Mooncake but no {{ $labels.job }} scrape target exists: its alerts are blind"
             description: >-
               Check that the site's ScrapeConfig is applied in the monitoring namespace and carries
               release: kube-prometheus-stack.
