@@ -278,7 +278,7 @@ spec:
           expr: |
             (
               max(ha_pending_mutation_queue_size{job="mooncake-master"}) > 0
-              or max(delta(ha_writer_retry_count{job="mooncake-master"}[10m])) > 0
+              or max(increase(ha_writer_retry_count{job="mooncake-master"}[10m])) > 0
             )
             and max(ha_oplog_last_sequence_id{job="mooncake-master"}) > 0
           for: 10m
