@@ -184,13 +184,13 @@ spec:
 
         # Mode-independent "is anything serving L3": the serving master is the one holding the
         # index. Measured 9.88M keys on the serving master against 0 on the other, so a count of
-        # instances with a non-empty index is exactly 1 when healthy. The second clause requires at
-        # least one master to be up: "no master is scraped at all" is a monitoring gap, reported by
-        # the scrape group as a warning, not a reason to page.
+        # instances with a non-empty index is exactly 1 when healthy. The second clause requires
+        # the targets to exist, NOT to be up: every master being down must page, while "no target
+        # configured" is a monitoring gap that the scrape group reports as a warning.
         - alert: MooncakeNoServingMaster
           expr: |
             (count(master_key_count{job="mooncake-master"} > 0) or vector(0)) < 1
-            and count(up{job="mooncake-master"} == 1) > 0
+            and count(up{job="mooncake-master"}) > 0
           for: 5m
           labels: {severity: critical, channel: infra}
           annotations:
