@@ -35,9 +35,12 @@
 # Mooncake can run with the HA oplog on (--enable_oplog=true: master election and the KV index
 # persisted to etcd, so a master restart recovers) or off (single logical master, index lives in
 # memory only). The mooncake-l3.oplog group measures the oplog machinery
-# and is gated on `max(ha_oplog_last_sequence_id) > 0` -- it stays silent, rather than firing
-# forever, on a deployment that deliberately runs without the oplog. The other groups apply either
-# way.
+# and is gated on any of five metrics that are non-zero only with the oplog on -- it stays silent,
+# rather than firing forever, on a deployment that deliberately runs without the oplog. The other
+# groups apply either way.
+#
+# ⚠️ Do not use ha_oplog_last_sequence_id, ha_pending_mutation_queue_size or ha_oplog_standby_lag:
+#    Mooncake exports them but never updates them, so they always read 0.
 #
 # ── Scope ──
 # One alert per failure, on impact rather than on every intermediate cause. Causes (fsync latency,
@@ -48,8 +51,8 @@
 #   Disk (file) pool      26.8 TB allocated /  30.7 TB total  (87%)
 #   master_key_count      9.88M on the serving master, 0 on the other one
 #   active clients        4, suspected 0, offline 0
-#   get items            42.4M cumulative, failed items 0  -- a MISS is NOT a failed item,
-#                        which is what makes the read-failure rule below a clean 0 baseline
+#   get items            42.4M cumulative, failed items 0. Mooncake DOES count a missing key
+#                        as a failed item, so this baseline is only for the engines measured here
 #   put items            31.6M cumulative, failed items 1,188,741, decomposing EXACTLY into
 #                        already-exists 85 + allocation failures 1,188,656 and nothing else
 #   evictions            attempted 1399 == successful 1399
@@ -150,7 +153,7 @@ spec:
             or
             (
               sum(ha_writer_accepting{job="mooncake-master"}) < 1
-              and max(ha_oplog_last_sequence_id{job="mooncake-master"}) > 0
+              and max({__name__=~"ha_writer_accepting|ha_writer_durable_sequence|ha_oplog_applied_sequence_id|ha_standby_state|ha_snapshot_enabled", job="mooncake-master"}) > 0
             )
           for: 3m
           labels: {severity: critical, channel: infra}
@@ -175,7 +178,8 @@ spec:
             summary: "Mooncake KV index lost more than 90% of its keys within 1h (now {{ $value }})"
             description: "Usually a master restart: without the oplog the index is memory-only and does not come back."
 
-        # A miss is not a failed item, so the baseline is zero.
+        # Mooncake counts a lookup of a missing key as failed. The measured baseline is zero, but an
+        # engine that looks keys up without checking that they exist would raise it.
         - alert: MooncakeL3ReadFailing
           expr: |
             sum(rate(master_batch_get_replica_list_failed_items_total{job="mooncake-master"}[5m]))
@@ -185,7 +189,7 @@ spec:
           labels: {severity: critical, channel: infra}
           annotations:
             summary: "Mooncake L3 replica lookups failing: {{ $value | humanizePercentage }} of items"
-            description: "Misses do not count here. Check store reachability and the master logs."
+            description: "Lookups of missing keys count as failures too, so first rule out an engine that skips the existence check. Then check store reachability and the master logs."
 
         # failed_items includes already-exists (normal with prefix reuse) and allocation failures
         # (backpressure, see MooncakeAllocFailuresHigh), so both are subtracted. clamp_min covers a
@@ -243,7 +247,8 @@ spec:
             description: "A client is marked offline, or active clients fell more than 20% within 1h."
 
         # The disk tier can drop to zero after a master failover, when the new leader does not
-        # learn the stores' disk capacity.
+        # learn the stores' disk capacity. A demoted master keeps exporting its old disk capacity,
+        # so only the master holding keys is read.
         - alert: MooncakeCapacityDrop
           expr: |
             label_replace(
@@ -252,8 +257,8 @@ spec:
               "pool", "DRAM", "", "")
             or
             label_replace(
-              sum(master_total_file_capacity_bytes{job="mooncake-master"})
-                < 0.9 * max_over_time(sum(master_total_file_capacity_bytes{job="mooncake-master"})[1h:1m]),
+              sum(master_total_file_capacity_bytes{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)
+                < 0.9 * max_over_time(sum(master_total_file_capacity_bytes{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)[1h:1m]),
               "pool", "disk", "", "")
           for: 5m
           labels: {severity: warning, channel: infra}
@@ -274,31 +279,39 @@ spec:
             summary: "Mooncake rejects {{ $value | humanizePercentage }} of offload writes for lack of space"
             description: "Eviction is not keeping up. Check pool occupancy and whether a store segment is missing."
 
-    # Only when the oplog is in use: every rule is gated on ha_oplog_last_sequence_id > 0.
+    # Only when the oplog is in use: see "Two deployment modes" above for the gate.
     - name: mooncake-l3.oplog
       interval: 30s
       rules:
+        # The writer stops accepting while it retries and steps down after 180s, so this must fire
+        # sooner. Retries start 1ms apart and settle at one per second: a short blip makes about ten,
+        # 60 is roughly a minute of retrying. ha_writer_last_error is not used because it stays set
+        # after a step-down.
         - alert: MooncakeOplogWriteStalled
           expr: |
             (
-              max(ha_pending_mutation_queue_size{job="mooncake-master"}) > 0
-              or max(increase(ha_writer_retry_count{job="mooncake-master"}[10m])) > 0
+              max(ha_writer_retry_delay_ms{job="mooncake-master"}) > 0
+              or max(increase(ha_writer_retry_count{job="mooncake-master"}[10m])) > 60
             )
-            and max(ha_oplog_last_sequence_id{job="mooncake-master"}) > 0
-          for: 10m
+            and max({__name__=~"ha_writer_accepting|ha_writer_durable_sequence|ha_oplog_applied_sequence_id|ha_standby_state|ha_snapshot_enabled", job="mooncake-master"}) > 0
+          for: 2m
           labels: {severity: warning, channel: infra}
           annotations:
             summary: "Mooncake master is struggling to write the oplog to etcd"
-            description: "Mutations are queued or being retried. Check etcd quota, quorum and disk latency; L3 write failures follow."
+            description: "Writes are being retried, and the master steps down after 180s of it. Check etcd quota, quorum and disk latency; L3 write failures follow."
 
-        # ha_standby_state 3 = WATCHING. The primary reports 0, hence the ha_writer_accepting guard.
+        # ha_standby_state 3 = WATCHING; the primary reports 0, so count the ready standbys instead of
+        # looking for unready ones. With only one master up there is no standby to judge, and
+        # MooncakeTargetDown covers the missing one.
         - alert: MooncakeStandbyNotReady
           expr: |
             (
-              max(ha_oplog_standby_lag{job="mooncake-master"}) > 1000
-              or count((ha_standby_state{job="mooncake-master"} != 3) and on(instance) (ha_writer_accepting{job="mooncake-master"} == 0)) > 0
+              max(ha_writer_durable_sequence{job="mooncake-master"})
+                - max(ha_oplog_applied_sequence_id{job="mooncake-master"} and on(instance) ha_standby_state{job="mooncake-master"} == 3) > 1000
+              or (count(ha_standby_state{job="mooncake-master"} == 3) or vector(0)) < 1
             )
-            and max(ha_oplog_last_sequence_id{job="mooncake-master"}) > 0
+            and count(up{job="mooncake-master"} == 1) > 1
+            and max({__name__=~"ha_writer_accepting|ha_writer_durable_sequence|ha_oplog_applied_sequence_id|ha_standby_state|ha_snapshot_enabled", job="mooncake-master"}) > 0
           for: 10m
           labels: {severity: warning, channel: infra}
           annotations:
@@ -307,21 +320,33 @@ spec:
 
         # Snapshots are what keep the oplog, and therefore etcd, bounded. Only the standby takes
         # them, so age and backlog are read from the instance with ha_snapshot_active = 1. Three
-        # 600s intervals missed; 5000 batches is about 2.5h of backlog.
+        # 600s intervals missed; 5000 batches is about 2.5h of backlog. An idle store takes no
+        # snapshots, so age only counts when there are batches newer than the latest one. Age reads 0
+        # when no snapshot exists, hence the separate latest_present check.
         - alert: MooncakeSnapshotNotTrimming
           expr: |
             (
               max(ha_snapshot_active{job="mooncake-master"}) == 0
-              or max(ha_snapshot_latest_age_seconds{job="mooncake-master"} and ha_snapshot_active{job="mooncake-master"} == 1) > 1800
+              or max(
+                ha_snapshot_latest_age_seconds{job="mooncake-master"}
+                and ha_snapshot_active{job="mooncake-master"} == 1
+                and ha_snapshot_durable_batch{job="mooncake-master"} > ha_snapshot_latest_batch{job="mooncake-master"}
+              ) > 1800
+              or count(
+                ha_snapshot_latest_present{job="mooncake-master"} == 0
+                and ha_snapshot_active{job="mooncake-master"} == 1
+                and ha_snapshot_durable_batch{job="mooncake-master"} > 0
+              ) > 0
               or max(ha_snapshot_uncompacted_batches{job="mooncake-master"} and ha_snapshot_active{job="mooncake-master"} == 1) > 5000
             )
-            and max(ha_oplog_last_sequence_id{job="mooncake-master"}) > 0
+            and max({__name__=~"ha_writer_accepting|ha_writer_durable_sequence|ha_oplog_applied_sequence_id|ha_standby_state|ha_snapshot_enabled", job="mooncake-master"}) > 0
           for: 15m
           labels: {severity: warning, channel: infra}
           annotations:
             summary: "Mooncake oplog is not being trimmed: etcd is growing toward its quota"
             description: >-
-              No master is taking snapshots, the latest one is over 30 minutes old, or the
+              No master is taking snapshots, none has ever succeeded, new batches have waited over 30
+              minutes for one, or the
               compaction floor is stuck. Check --enable_oplog_snapshot, that the shared snapshot
               directory is mounted and writable on every master host, and ha_snapshot_skip_reason,
               ha_snapshot_errors_total and ha_snapshot_lease_lost_total.
