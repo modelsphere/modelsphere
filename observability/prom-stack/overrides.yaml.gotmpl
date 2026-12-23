@@ -14,7 +14,9 @@ kubeProxy:
 
 prometheus:
   prometheusSpec:
-{{- if or .Values.mooncake.masterTargets .Values.mooncake.etcdTargets }}
+{{- $mcMasters := dig "mooncake" "masterTargets" list .Values }}
+{{- $mcEtcd := dig "mooncake" "etcdTargets" list .Values }}
+{{- if or $mcMasters $mcEtcd }}
     # Mooncake L3 lives outside the cluster, so its targets are static and come
     # from the environment file (see `mooncake:` there). This is the chart's own
     # additionalScrapeConfigs rather than a ScrapeConfig object, so that one
@@ -29,23 +31,23 @@ prometheus:
     # delete them when it starts setting these values, or the same targets are
     # scraped twice under one job name.
     additionalScrapeConfigs:
-{{- if .Values.mooncake.masterTargets }}
+{{- if $mcMasters }}
       - job_name: mooncake-master
         scrape_interval: 30s
         scrape_timeout: 10s
         static_configs:
           - targets:
-{{- range .Values.mooncake.masterTargets }}
+{{- range $mcMasters }}
               - {{ . | quote }}
 {{- end }}
 {{- end }}
-{{- if .Values.mooncake.etcdTargets }}
+{{- if $mcEtcd }}
       - job_name: mooncake-etcd
         scrape_interval: 30s
         scrape_timeout: 10s
         static_configs:
           - targets:
-{{- range .Values.mooncake.etcdTargets }}
+{{- range $mcEtcd }}
               - {{ . | quote }}
 {{- end }}
 {{- end }}
