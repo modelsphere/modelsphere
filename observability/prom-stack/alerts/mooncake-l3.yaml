@@ -287,18 +287,44 @@ spec:
         # sooner. Retries start 1ms apart and settle at one per second: a short blip makes about ten,
         # 60 is roughly a minute of retrying. ha_writer_last_error is not used because it stays set
         # after a step-down.
+        # ha_writer_stuck_first_sequence is the signal that actually moves. Measured against live
+        # masters (0.3.14) with etcd frozen and writes in flight: the batch writer blocks inside the
+        # etcd call, so it never reaches its retry path -- ha_writer_retry_count and
+        # ha_writer_retry_delay_ms both stay at 0 for the whole stall, and so does
+        # ha_pending_mutation_queue_size, which Mooncake exports but never updates. What moves is
+        # ha_writer_stuck_first_sequence (0 -> the sequence it is blocked on) while
+        # ha_writer_durable_sequence freezes and ha_writer_committed_queue_depth saturates at
+        # --oplog_batch_max_entries. The retry terms are kept because they are the signal when etcd
+        # answers with an error instead of not answering at all.
         - alert: MooncakeOplogWriteStalled
           expr: |
             (
-              max(ha_writer_retry_delay_ms{job="mooncake-master"}) > 0
+              max(ha_writer_stuck_first_sequence{job="mooncake-master"}) > 0
+              or max(ha_writer_retry_delay_ms{job="mooncake-master"}) > 0
               or max(increase(ha_writer_retry_count{job="mooncake-master"}[10m])) > 60
             )
             and max({__name__=~"ha_writer_accepting|ha_writer_durable_sequence|ha_oplog_applied_sequence_id|ha_standby_state|ha_snapshot_enabled", job="mooncake-master"}) > 0
           for: 2m
           labels: {severity: warning, channel: infra}
           annotations:
-            summary: "Mooncake master is struggling to write the oplog to etcd"
-            description: "Writes are being retried, and the master steps down after 180s of it. Check etcd quota, quorum and disk latency; L3 write failures follow."
+            summary: "Mooncake master cannot write the oplog to etcd"
+            description: "The writer is blocked or retrying, and the master steps down after 180s of it. Check etcd quota, quorum and disk latency; L3 write failures follow."
+
+        # Backstop for a stall that leaves every per-writer signal above at zero: entries are queued
+        # for etcd and the durable sequence has not moved at all for 5 minutes. Slower than the rule
+        # above by design -- it needs the whole lookback to be flat, so it is the one that still
+        # fires if a future version drops ha_writer_stuck_first_sequence too.
+        - alert: MooncakeOplogWriteStalledQueue
+          expr: |
+            max(ha_writer_committed_queue_depth{job="mooncake-master"}) > 0
+            and max(ha_writer_durable_sequence{job="mooncake-master"})
+                - min_over_time(max(ha_writer_durable_sequence{job="mooncake-master"})[5m:1m]) == 0
+            and max({__name__=~"ha_writer_accepting|ha_writer_durable_sequence|ha_oplog_applied_sequence_id|ha_standby_state|ha_snapshot_enabled", job="mooncake-master"}) > 0
+          for: 2m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake oplog entries are queued and the durable sequence is frozen"
+            description: "The master has committed oplog entries waiting for etcd and has not made one durable in 5 minutes. Check etcd quota, quorum and disk latency; L3 writes are being lost."
 
         # ha_standby_state 3 = WATCHING; the primary reports 0, so count the ready standbys instead of
         # looking for unready ones. With only one master up there is no standby to judge, and
