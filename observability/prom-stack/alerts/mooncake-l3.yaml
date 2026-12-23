@@ -281,7 +281,10 @@ spec:
             # rather than one of the counters because a counter family can legitimately be
             # absent: a single-key-only deployment has no master_batch_* series at all, and
             # keying the guard on an absent series would empty the whole expression and silence
-            # the rule for real.
+            # the rule for real. max and not min, deliberately: the rates above are summed
+            # over all masters, so one long-lived master is enough to make them mean
+            # something, while min would hold the rule back whenever any single master
+            # had just been added.
             and max(count_over_time(up{job="mooncake-master"}[15m])) > 1
           for: 30m
           labels: {severity: warning, channel: infra}

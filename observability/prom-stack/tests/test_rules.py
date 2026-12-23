@@ -10,7 +10,7 @@ rule cannot be added without a case that exercises it.
 Some scenarios also assert the set of PENDING alerts. That is not redundant: a
 guard whose condition is shorter than the rule's `for:` can never change whether
 the alert fires, so a firing-only assertion passes with or without it and proves
-nothing. The fresh-scrape-target guards are exactly that shape.
+nothing. MooncakeL3NoTraffic's fresh-scrape-target guard is exactly that shape.
 
   make rules-test                      # from observability/prom-stack
   python3 test_rules.py [promtool] [rules.yaml]

@@ -680,7 +680,6 @@ mooncake:
   masterTargets: []
   etcdTargets: []
 
-
 # alert-webhook's notification targets, as a map (WEBHOOK_URL,
 # WEBHOOK_URL_BUSINESS, ...). Empty = alert-webhook refuses to render; set it
 # per environment or switch enabled.alertWebhook off.
