@@ -1,0 +1,457 @@
+# Mooncake L3 (KV-cache offload store) alert rules.
+#
+# Mooncake runs OUTSIDE the cluster on its own hosts (masters and etcd as systemd units /
+# containers on the host network), so Prometheus needs scrape targets for it. This file carries
+# only the PrometheusRule -- everything in alerts/ is applied verbatim by `make rules`, and a
+# ScrapeConfig with placeholder addresses would create a permanently-down target. Add the targets
+# per site, for example as a ScrapeConfig in the monitoring namespace (label
+# release: kube-prometheus-stack, or the operator ignores it):
+#
+#   job="mooncake-etcd"    the etcd members backing master election and the oplog, port 2379
+#   job="mooncake-master"  EVERY master, primary and standby, --metrics_port (default 9003)
+#
+# Both masters must be scraped: in HA mode the standby is the only one carrying the snapshot
+# metrics, and it answers with the full metric set (zeros where it is not the writer), so scraping
+# it never leaves a half-empty series. Stores (mooncake_client) expose no metrics endpoint, so
+# capacity, clients and write failures are all read from the masters.
+#
+# ⚠️ metadata.labels must carry release: kube-prometheus-stack -- the ruleSelector is
+#    matchLabels{release: kube-prometheus-stack}, and a rule without it is SILENTLY ignored:
+#    visible to kubectl, never loaded by Prometheus. Confirm on Prometheus /rules after applying,
+#    not with kubectl alone.
+#
+# channel: infra -- L3 is infrastructure under the serving path; the people who can act on it are
+# the ones who own the Mooncake hosts.
+#
+# ── Why these rules exist ──
+# A production cluster lost L3 writes for hours with nothing alerting: the oplog filled etcd's
+# 2 GiB default quota, etcd raised NOSPACE and went read-only, and the masters could not write.
+# Every surface stayed green. A later incident was equally silent for a different reason -- the
+# rules written after the first one had never been applied, so nothing was scraping Mooncake at
+# all. Hence MooncakeScrapeMissing below: "the detector is not running" must not look like
+# "nothing is wrong".
+#
+# ── Two deployment modes, and which groups apply ──
+# Mooncake can run with the HA oplog on (--enable_oplog=true: master election and the KV index
+# persisted to etcd, so a master restart recovers) or off (single logical master, index lives in
+# memory only). The mooncake-l3.oplog group measures the oplog machinery
+# and is gated on any of five metrics that are non-zero only with the oplog on -- it stays silent,
+# rather than firing forever, on a deployment that deliberately runs without the oplog. The other
+# groups apply either way.
+#
+# ⚠️ Do not use ha_oplog_last_sequence_id, ha_pending_mutation_queue_size or ha_oplog_standby_lag:
+#    Mooncake exports them but never updates them, so they always read 0.
+#
+# ── Scope ──
+# One alert per failure, on impact rather than on every intermediate cause. Causes (fsync latency,
+# snapshot errors, lease loss, eviction failures) are named in the descriptions instead.
+#
+# ── MEASURED BASELINES (production cluster, two masters, engines serving) ──
+#   DRAM pool            553.7 GB allocated / 644.2 GB total  (86%)
+#   Disk (file) pool      26.8 TB allocated /  30.7 TB total  (87%)
+#   master_key_count      9.88M on the serving master, 0 on the other one
+#   active clients        4, suspected 0, offline 0
+#   get items            42.4M cumulative, failed items 0. Mooncake DOES count a missing key
+#                        as a failed item, so this baseline is only for the engines measured here
+#   put items            31.6M cumulative, failed items 1,188,741, decomposing EXACTLY into
+#                        already-exists 85 + allocation failures 1,188,656 and nothing else
+#   evictions            attempted 1399 == successful 1399
+#   etcd                 quota 16 GiB; DB 20 KB with the oplog off, ~800 MB with it on and
+#                        snapshots trimming (bounded at two snapshot intervals of batches)
+# Every metric name referenced below was verified present on live masters before this was
+# written: a typo here is a silent false negative, not an error.
+#
+# ── KNOWN GAPS ──
+#   No cache HIT-RATE alert. The masters do expose hit counters (mem_cache_hit_nums_,
+#   file_cache_hit_nums_, total_get_nums_, valid_get_nums_), but on a live master the hits summed
+#   to the total get count exactly, so their denominators are not what the names suggest and a
+#   ratio built on them would be wrong in an unknown direction. Falling hit rate -- the most
+#   common way L3 stops paying for itself -- is therefore NOT covered here. MooncakeL3NoTraffic
+#   only catches the all-the-way-to-zero case. Fixing this needs the counter semantics confirmed
+#   against the source first.
+#
+#   Batch and single-key clients are counted separately. A master keeps two disjoint counter
+#   families: master_batch_*_items_total for the batch API and master_*_requests_total for the
+#   single-key API. Measured on live masters: a batch client leaves every non-batch counter at 0
+#   and a single-key client leaves every batch counter at 0, so the traffic rules below sum both
+#   families and cannot double-count. SGLang and vLLM use the batch path; an earlier version of
+#   these rules read only the batch family, and MooncakeL3NoTraffic fired against a single-key
+#   client doing ~50 put/s and ~110 get/s.
+#
+#   No engine-side view. Whether an engine's KV-offload backend is actually storing and reading
+#   is visible only in the engine, not in these metrics: a master can look perfectly healthy while
+#   every engine has given up on it. Pair these rules with the engines' own storage-backend
+#   metrics or logs.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: mooncake-l3-rules
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: mooncake-l3.targets
+      interval: 30s
+      rules:
+        # `up == 0` cannot fire when there is no target at all, and every other rule then goes
+        # quiet while looking healthy. Mooncake itself runs outside the cluster, so whether this
+        # site uses it is read from the engines: sglang labels its L3 counters with
+        # storage_backend. Clusters without Mooncake stay silent.
+        - alert: MooncakeScrapeMissing
+          expr: |
+            (absent(up{job="mooncake-master"}) or absent(up{job="mooncake-etcd"}))
+            and on() count(sglang:prefetched_tokens_total{storage_backend="mooncake"}) > 0
+          for: 15m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Engines use Mooncake but no {{ $labels.job }} scrape target exists: its alerts are blind"
+            description: >-
+              Check that the site's ScrapeConfig is applied in the monitoring namespace and carries
+              release: kube-prometheus-stack.
+
+        - alert: MooncakeTargetDown
+          expr: up{job=~"mooncake-(master|etcd)"} == 0
+          for: 5m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "{{ $labels.job }} {{ $labels.instance }} is unreachable"
+            description: "Redundancy is reduced. Total loss is paged separately."
+
+    - name: mooncake-l3.etcd
+      interval: 30s
+      rules:
+        # Majority of the configured members, whatever the cluster size. A member that is up but
+        # sees no leader does not count.
+        - alert: MooncakeEtcdNoQuorum
+          expr: |
+            (count(etcd_server_has_leader{job="mooncake-etcd"} == 1) or vector(0))
+              < floor(count(up{job="mooncake-etcd"}) / 2) + 1
+          for: 2m
+          labels: {severity: critical, channel: infra}
+          annotations:
+            summary: "Mooncake etcd has no quorum: only {{ $value }} member(s) see a leader"
+            description: "Master election and oplog writes stop until a majority is back."
+
+        # Steady state is a few percent of a 16 GiB quota. At the measured ~250 MB/h, 80% leaves
+        # roughly half a day to act.
+        - alert: MooncakeEtcdDbNearQuota
+          expr: max(etcd_mvcc_db_total_size_in_bytes{job="mooncake-etcd"}) / max(etcd_server_quota_backend_bytes{job="mooncake-etcd"}) > 0.8
+          for: 5m
+          labels: {severity: critical, channel: infra}
+          annotations:
+            summary: "Mooncake etcd DB at {{ $value | humanizePercentage }} of quota"
+            description: >-
+              At 100% etcd raises NOSPACE and goes read-only, and L3 writes stop. Trimming has
+              usually been broken for hours: check MooncakeSnapshotNotTrimming, then purge the
+              oplog prefix and defragment. A NOSPACE alarm must also be disarmed explicitly.
+
+    - name: mooncake-l3.serving
+      interval: 30s
+      rules:
+        # First branch works in either mode: the serving master is the one holding keys. It
+        # requires the targets to exist, NOT to be up, because every master being down must page.
+        # Second branch: the oplog is in use but no master is accepting writes to it.
+        - alert: MooncakeNoServingMaster
+          expr: |
+            (
+              (count(master_key_count{job="mooncake-master"} > 0) or vector(0)) < 1
+              and count(up{job="mooncake-master"}) > 0
+            )
+            or
+            (
+              sum(ha_writer_accepting{job="mooncake-master"}) < 1
+              and max({__name__=~"ha_writer_accepting|ha_writer_durable_sequence|ha_oplog_applied_sequence_id|ha_standby_state|ha_snapshot_enabled", job="mooncake-master"}) > 0
+            )
+          for: 3m
+          labels: {severity: critical, channel: infra}
+          annotations:
+            summary: "No Mooncake master is serving L3"
+            description: >-
+              Every master is down or holds no keys, or none is accepting oplog writes. Check the
+              master containers and, in HA mode, the master view key in etcd. Also fires on a new
+              store that has not received its first write.
+
+        # Engines keep serving without cache hits, so this shows only as latency and cost. An index
+        # emptied completely is left to MooncakeNoServingMaster.
+        - alert: MooncakeIndexWiped
+          expr: |
+            max(master_key_count{job="mooncake-master"})
+              < 0.1 * max_over_time(max(master_key_count{job="mooncake-master"})[1h:1m])
+            and max_over_time(max(master_key_count{job="mooncake-master"})[1h:1m]) > 100000
+            and max(master_key_count{job="mooncake-master"}) > 0
+          for: 10m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake KV index lost more than 90% of its keys within 1h (now {{ $value }})"
+            description: "Usually a master restart: without the oplog the index is memory-only and does not come back."
+
+        # Mooncake counts a lookup of a missing key as failed. The measured baseline is zero, but an
+        # engine that looks keys up without checking that they exist would raise it.
+        - alert: MooncakeL3ReadFailing
+          expr: |
+            (
+              (sum(rate(master_batch_get_replica_list_failed_items_total{job="mooncake-master"}[5m])) or vector(0))
+              + (sum(rate(master_get_replica_list_failures_total{job="mooncake-master"}[5m])) or vector(0))
+            )
+              / (
+                  (sum(rate(master_batch_get_replica_list_items_total{job="mooncake-master"}[5m])) or vector(0))
+                  + (sum(rate(master_get_replica_list_requests_total{job="mooncake-master"}[5m])) or vector(0))
+                ) > 0.05
+            and (
+                  (sum(rate(master_batch_get_replica_list_items_total{job="mooncake-master"}[5m])) or vector(0))
+                  + (sum(rate(master_get_replica_list_requests_total{job="mooncake-master"}[5m])) or vector(0))
+                ) > 1
+          for: 5m
+          labels: {severity: critical, channel: infra}
+          annotations:
+            summary: "Mooncake L3 replica lookups failing: {{ $value | humanizePercentage }} of items"
+            description: "Lookups of missing keys count as failures too, so first rule out an engine that skips the existence check. Then check store reachability and the master logs."
+
+        # failed_items includes already-exists (normal with prefix reuse) and allocation failures
+        # (backpressure, see MooncakeAllocFailuresHigh), so both are subtracted. clamp_min covers a
+        # scrape that straddles the counters.
+        - alert: MooncakeL3WriteFailing
+          expr: |
+            (
+              clamp_min(
+                (
+                  (sum(rate(master_batch_put_start_failed_items_total{job="mooncake-master"}[5m])) or vector(0))
+                  + (sum(rate(master_put_start_failures_total{job="mooncake-master"}[5m])) or vector(0))
+                )
+                - (
+                    (sum(rate(master_batch_put_start_object_already_exists_total{job="mooncake-master"}[5m])) or vector(0))
+                    + (sum(rate(master_put_start_object_already_exists_total{job="mooncake-master"}[5m])) or vector(0))
+                  )
+                - sum(rate(master_put_start_alloc_failures_total{job="mooncake-master"}[5m])), 0)
+                / (
+                    (sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[5m])) or vector(0))
+                    + (sum(rate(master_put_start_requests_total{job="mooncake-master"}[5m])) or vector(0))
+                  ) > 0.05
+              and (
+                    (sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[5m])) or vector(0))
+                    + (sum(rate(master_put_start_requests_total{job="mooncake-master"}[5m])) or vector(0))
+                  ) > 1
+            )
+            or
+            (
+              (
+                (sum(rate(master_batch_put_end_failed_items_total{job="mooncake-master"}[5m])) or vector(0))
+                + (sum(rate(master_put_end_failures_total{job="mooncake-master"}[5m])) or vector(0))
+              )
+                / (
+                    (sum(rate(master_batch_put_end_items_total{job="mooncake-master"}[5m])) or vector(0))
+                    + (sum(rate(master_put_end_requests_total{job="mooncake-master"}[5m])) or vector(0))
+                  ) > 0.05
+              and (
+                    (sum(rate(master_batch_put_end_items_total{job="mooncake-master"}[5m])) or vector(0))
+                    + (sum(rate(master_put_end_requests_total{job="mooncake-master"}[5m])) or vector(0))
+                  ) > 1
+            )
+          for: 5m
+          labels: {severity: critical, channel: infra}
+          annotations:
+            summary: "Mooncake L3 writes failing: {{ $value | humanizePercentage }} of items"
+            description: "Excludes already-exists and allocation failures. Check the MooncakeEtcd* alerts and the master logs."
+
+        # Nothing errors when an engine's offload backend is misconfigured, so no failure-based
+        # rule sees it.
+        - alert: MooncakeL3NoTraffic
+          expr: |
+            (
+              (sum(rate(master_batch_get_replica_list_items_total{job="mooncake-master"}[15m])) or vector(0))
+              + (sum(rate(master_get_replica_list_requests_total{job="mooncake-master"}[15m])) or vector(0))
+            ) == 0
+            and (
+                  (sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[15m])) or vector(0))
+                  + (sum(rate(master_put_start_requests_total{job="mooncake-master"}[15m])) or vector(0))
+                ) == 0
+            and max(master_active_clients{job="mooncake-master"}) > 0
+          for: 30m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake has clients attached but no L3 reads or writes"
+            description: "Check the engines' KV-offload backend configuration and buffer registration."
+
+    - name: mooncake-l3.capacity
+      interval: 30s
+      rules:
+        # No pool-occupancy alert: a cache pool is meant to run full and evict.
+        # MooncakeAllocFailuresHigh covers the case where eviction cannot keep up.
+        # The 1h baseline keeps the pre-restart high-water mark, so without a gate any master
+        # restart makes these fire for a full hour -- measured: run 4's healthy phase was still
+        # reporting MooncakeClientsLost from the kills in run 3. Both baseline terms are therefore
+        # gated on "no master was missing at any point in the last hour". A master that is actually
+        # down is covered by MooncakeNoServingMaster and the target rules, so nothing is lost; the
+        # cost is that a genuine capacity or client loss within an hour of a restart is not alerted.
+        - alert: MooncakeClientsLost
+          expr: |
+            max(master_client_liveness_offline_clients{job="mooncake-master"}) > 0
+            or
+            (
+              sum(master_active_clients{job="mooncake-master"})
+                < 0.8 * max_over_time(sum(master_active_clients{job="mooncake-master"})[1h:1m])
+            and min_over_time(min(up{job="mooncake-master"})[1h:1m]) > 0
+            )
+          for: 10m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake lost clients (engines or stores)"
+            description: "A client is marked offline, or active clients fell more than 20% within 1h."
+
+        # The disk tier can drop to zero after a master failover, when the new leader does not
+        # learn the stores' disk capacity. A demoted master keeps exporting its old disk capacity,
+        # so only the master holding keys is read.
+        - alert: MooncakeCapacityDrop
+          expr: |
+            (
+              label_replace(
+                sum(master_total_capacity_bytes{job="mooncake-master"})
+                  < 0.9 * max_over_time(sum(master_total_capacity_bytes{job="mooncake-master"})[1h:1m]),
+                "pool", "DRAM", "", "")
+              or
+              label_replace(
+                sum(master_total_file_capacity_bytes{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)
+                  < 0.9 * max_over_time(sum(master_total_file_capacity_bytes{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)[1h:1m]),
+                "pool", "disk", "", "")
+            )
+            and on() min_over_time(min(up{job="mooncake-master"})[1h:1m]) > 0
+          for: 5m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake {{ $labels.pool }} capacity shrank more than 10% within 1h (now {{ $value | humanize1024 }}B)"
+            description: "A store segment left the pool, or a failover came up without the disk tier."
+
+        # 20% is a judgement call, not a tuned value: the only production figure is a cumulative
+        # share of 3.8%.
+        - alert: MooncakeAllocFailuresHigh
+          expr: |
+            sum(rate(master_put_start_alloc_failures_total{job="mooncake-master"}[15m]))
+              / (
+                  (sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[15m])) or vector(0))
+                  + (sum(rate(master_put_start_requests_total{job="mooncake-master"}[15m])) or vector(0))
+                ) > 0.2
+            and (
+                  (sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[15m])) or vector(0))
+                  + (sum(rate(master_put_start_requests_total{job="mooncake-master"}[15m])) or vector(0))
+                ) > 1
+          for: 15m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake rejects {{ $value | humanizePercentage }} of offload writes for lack of space"
+            description: "Eviction is not keeping up. Check pool occupancy and whether a store segment is missing."
+
+    # Only when the oplog is in use: see "Two deployment modes" above for the gate.
+    - name: mooncake-l3.oplog
+      interval: 30s
+      rules:
+        # The writer stops accepting while it retries and steps down after 180s, so this must fire
+        # sooner. Retries start 1ms apart and settle at one per second: a short blip makes about ten,
+        # 60 is roughly a minute of retrying. ha_writer_last_error is not used because it stays set
+        # after a step-down.
+        # ha_writer_stuck_first_sequence is the signal that actually moves. Measured against live
+        # masters (0.3.14) with etcd frozen and writes in flight: the batch writer blocks inside the
+        # etcd call, so it never reaches its retry path -- ha_writer_retry_count and
+        # ha_writer_retry_delay_ms both stay at 0 for the whole stall, and so does
+        # ha_pending_mutation_queue_size, which Mooncake exports but never updates. What moves is
+        # ha_writer_stuck_first_sequence (0 -> the sequence it is blocked on) while
+        # ha_writer_durable_sequence freezes and ha_writer_committed_queue_depth saturates at
+        # --oplog_batch_max_entries. The retry terms are kept because they are the signal when etcd
+        # answers with an error instead of not answering at all.
+        #
+        # The stuck sequence needs "and nobody is accepting writes", because a master that loses the
+        # leader lease while blocked never recovers and never clears the gauge: it sits at
+        # ha_standby_state 8 (FAILED) exporting the sequence it died on for as long as the process
+        # lives. Measured: after a 90s etcd outage the other master took over and L3 writes resumed
+        # on it, while the old one kept reporting stuck=155755 and a queue pinned at 1024 forever.
+        # Ungated, that is a permanent alert for a cluster that healed. When the stall is real,
+        # nobody is accepting: the writer steps down within the leader lease (5s by default), so the
+        # condition holds throughout. A retrying writer that still serves is a different, earlier
+        # signal and stays ungated.
+        - alert: MooncakeOplogWriteStalled
+          expr: |
+            (
+              (
+                max(ha_writer_stuck_first_sequence{job="mooncake-master"}) > 0
+                and (count(ha_writer_accepting{job="mooncake-master"} == 1) or vector(0)) < 1
+              )
+              or max(ha_writer_retry_delay_ms{job="mooncake-master"}) > 0
+              or max(increase(ha_writer_retry_count{job="mooncake-master"}[10m])) > 60
+            )
+            and max({__name__=~"ha_writer_accepting|ha_writer_durable_sequence|ha_oplog_applied_sequence_id|ha_standby_state|ha_snapshot_enabled", job="mooncake-master"}) > 0
+          for: 2m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake master cannot write the oplog to etcd"
+            description: "The writer is blocked or retrying, and the master steps down after 180s of it. Check etcd quota, quorum and disk latency; L3 write failures follow."
+
+        # Backstop for a stall that leaves every per-writer signal above at zero: entries are queued
+        # for etcd and the durable sequence has not moved at all for 5 minutes. Slower than the rule
+        # above by design -- it needs the whole lookback to be flat, so it is the one that still
+        # fires if a future version drops ha_writer_stuck_first_sequence too. Gated on nobody
+        # accepting for the same reason: a demoted master's queue stays full for the life of the
+        # process. max() over the queue and the sequence can come from different masters, which is
+        # harmless here -- when nobody is accepting, no master is making a sequence durable.
+        - alert: MooncakeOplogWriteStalledQueue
+          expr: |
+            max(ha_writer_committed_queue_depth{job="mooncake-master"}) > 0
+            and (count(ha_writer_accepting{job="mooncake-master"} == 1) or vector(0)) < 1
+            and max(ha_writer_durable_sequence{job="mooncake-master"})
+                - min_over_time(max(ha_writer_durable_sequence{job="mooncake-master"})[5m:1m]) == 0
+            and max({__name__=~"ha_writer_accepting|ha_writer_durable_sequence|ha_oplog_applied_sequence_id|ha_standby_state|ha_snapshot_enabled", job="mooncake-master"}) > 0
+          for: 2m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake oplog entries are queued and the durable sequence is frozen"
+            description: "The master has committed oplog entries waiting for etcd and has not made one durable in 5 minutes. Check etcd quota, quorum and disk latency; L3 writes are being lost."
+
+        # ha_standby_state 3 = WATCHING; the primary reports 0, so count the ready standbys instead of
+        # looking for unready ones. With only one master up there is no standby to judge, and
+        # MooncakeTargetDown covers the missing one.
+        - alert: MooncakeStandbyNotReady
+          expr: |
+            (
+              max(ha_writer_durable_sequence{job="mooncake-master"})
+                - max(ha_oplog_applied_sequence_id{job="mooncake-master"} and on(instance) ha_standby_state{job="mooncake-master"} == 3) > 1000
+              or (count(ha_standby_state{job="mooncake-master"} == 3) or vector(0)) < 1
+            )
+            and count(up{job="mooncake-master"} == 1) > 1
+            and max({__name__=~"ha_writer_accepting|ha_writer_durable_sequence|ha_oplog_applied_sequence_id|ha_standby_state|ha_snapshot_enabled", job="mooncake-master"}) > 0
+          for: 10m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake standby is not ready to take over"
+            description: "It is more than 1000 oplog entries behind or not in the WATCHING state, so a failover now could lose entries."
+
+        # Snapshots are what keep the oplog, and therefore etcd, bounded. Only the standby takes
+        # them, so age and backlog are read from the instance with ha_snapshot_active = 1. Three
+        # 600s intervals missed; 5000 batches is about 2.5h of backlog. An idle store takes no
+        # snapshots, so age only counts when there are batches newer than the latest one. Age reads 0
+        # when no snapshot exists, hence the separate latest_present check.
+        - alert: MooncakeSnapshotNotTrimming
+          expr: |
+            (
+              max(ha_snapshot_active{job="mooncake-master"}) == 0
+              or max(
+                ha_snapshot_latest_age_seconds{job="mooncake-master"}
+                and ha_snapshot_active{job="mooncake-master"} == 1
+                and ha_snapshot_durable_batch{job="mooncake-master"} > ha_snapshot_latest_batch{job="mooncake-master"}
+              ) > 1800
+              or count(
+                ha_snapshot_latest_present{job="mooncake-master"} == 0
+                and ha_snapshot_active{job="mooncake-master"} == 1
+                and ha_snapshot_durable_batch{job="mooncake-master"} > 0
+              ) > 0
+              or max(ha_snapshot_uncompacted_batches{job="mooncake-master"} and ha_snapshot_active{job="mooncake-master"} == 1) > 5000
+            )
+            and max({__name__=~"ha_writer_accepting|ha_writer_durable_sequence|ha_oplog_applied_sequence_id|ha_standby_state|ha_snapshot_enabled", job="mooncake-master"}) > 0
+          for: 15m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake oplog is not being trimmed: etcd is growing toward its quota"
+            description: >-
+              No master is taking snapshots, none has ever succeeded, new batches have waited over 30
+              minutes for one, or the
+              compaction floor is stuck. Check --enable_oplog_snapshot, that the shared snapshot
+              directory is mounted and writable on every master host, and ha_snapshot_skip_reason,
+              ha_snapshot_errors_total and ha_snapshot_lease_lost_total.
