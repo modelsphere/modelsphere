@@ -296,10 +296,23 @@ spec:
         # ha_writer_durable_sequence freezes and ha_writer_committed_queue_depth saturates at
         # --oplog_batch_max_entries. The retry terms are kept because they are the signal when etcd
         # answers with an error instead of not answering at all.
+        #
+        # The stuck sequence needs "and nobody is accepting writes", because a master that loses the
+        # leader lease while blocked never recovers and never clears the gauge: it sits at
+        # ha_standby_state 8 (FAILED) exporting the sequence it died on for as long as the process
+        # lives. Measured: after a 90s etcd outage the other master took over and L3 writes resumed
+        # on it, while the old one kept reporting stuck=155755 and a queue pinned at 1024 forever.
+        # Ungated, that is a permanent alert for a cluster that healed. When the stall is real,
+        # nobody is accepting: the writer steps down within the leader lease (5s by default), so the
+        # condition holds throughout. A retrying writer that still serves is a different, earlier
+        # signal and stays ungated.
         - alert: MooncakeOplogWriteStalled
           expr: |
             (
-              max(ha_writer_stuck_first_sequence{job="mooncake-master"}) > 0
+              (
+                max(ha_writer_stuck_first_sequence{job="mooncake-master"}) > 0
+                and (count(ha_writer_accepting{job="mooncake-master"} == 1) or vector(0)) < 1
+              )
               or max(ha_writer_retry_delay_ms{job="mooncake-master"}) > 0
               or max(increase(ha_writer_retry_count{job="mooncake-master"}[10m])) > 60
             )
@@ -313,10 +326,14 @@ spec:
         # Backstop for a stall that leaves every per-writer signal above at zero: entries are queued
         # for etcd and the durable sequence has not moved at all for 5 minutes. Slower than the rule
         # above by design -- it needs the whole lookback to be flat, so it is the one that still
-        # fires if a future version drops ha_writer_stuck_first_sequence too.
+        # fires if a future version drops ha_writer_stuck_first_sequence too. Gated on nobody
+        # accepting for the same reason: a demoted master's queue stays full for the life of the
+        # process. max() over the queue and the sequence can come from different masters, which is
+        # harmless here -- when nobody is accepting, no master is making a sequence durable.
         - alert: MooncakeOplogWriteStalledQueue
           expr: |
             max(ha_writer_committed_queue_depth{job="mooncake-master"}) > 0
+            and (count(ha_writer_accepting{job="mooncake-master"} == 1) or vector(0)) < 1
             and max(ha_writer_durable_sequence{job="mooncake-master"})
                 - min_over_time(max(ha_writer_durable_sequence{job="mooncake-master"})[5m:1m]) == 0
             and max({__name__=~"ha_writer_accepting|ha_writer_durable_sequence|ha_oplog_applied_sequence_id|ha_standby_state|ha_snapshot_enabled", job="mooncake-master"}) > 0
