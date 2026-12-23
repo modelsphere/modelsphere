@@ -2,10 +2,15 @@
 #
 # Mooncake runs OUTSIDE the cluster on its own hosts (masters and etcd as systemd units /
 # containers on the host network), so Prometheus needs scrape targets for it. This file carries
-# only the PrometheusRule -- everything in alerts/ is applied verbatim by `make rules`, and a
-# ScrapeConfig with placeholder addresses would create a permanently-down target. Add the targets
-# per site, for example as a ScrapeConfig in the monitoring namespace (label
-# release: kube-prometheus-stack, or the operator ignores it):
+# only the PrometheusRule -- everything in alerts/ is applied verbatim by `make rules`, and
+# addresses baked in here would create a permanently-down target on every cluster.
+#
+# The targets come from the environment file: set `mooncake.masterTargets` and
+# `mooncake.etcdTargets` (see environments/default.yaml), and overrides.yaml.gotmpl renders them
+# as the chart's additionalScrapeConfigs, so one apply leaves the cluster complete. A cluster
+# whose targets were applied by hand as a ScrapeConfig should delete it when it starts setting
+# those values, or the same targets get scraped twice under one job name. The job names are
+# load-bearing -- every rule below matches them exactly:
 #
 #   job="mooncake-etcd"    the etcd members backing master election and the oplog, port 2379
 #   job="mooncake-master"  EVERY master, primary and standby, --metrics_port (default 9003)
@@ -267,6 +272,17 @@ spec:
                   + (sum(rate(master_put_start_requests_total{job="mooncake-master"}[15m])) or vector(0))
                 ) == 0
             and max(master_active_clients{job="mooncake-master"}) > 0
+            # At least two samples, or the rates above are not "zero traffic" but "no data yet".
+            # A target that has only just appeared has one sample, rate() over it is empty, and
+            # the `or vector(0)` guards turn that into a zero -- measured: this rule went pending
+            # the moment a cluster's scrape targets were first applied, with clients already
+            # reporting, and cleared itself one scrape later. `for: 30m` means it could never
+            # actually fire from that, but the expression said the wrong thing. `up` is used
+            # rather than one of the counters because a counter family can legitimately be
+            # absent: a single-key-only deployment has no master_batch_* series at all, and
+            # keying the guard on an absent series would empty the whole expression and silence
+            # the rule for real.
+            and max(count_over_time(up{job="mooncake-master"}[15m])) > 1
           for: 30m
           labels: {severity: warning, channel: infra}
           annotations:

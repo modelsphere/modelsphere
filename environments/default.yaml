@@ -660,6 +660,29 @@ name: ""
 llmCanaryOperator:
   image: {}
 
+# Mooncake L3 (KV-cache offload store) scrape targets.
+#
+# Mooncake runs OUTSIDE the cluster -- masters and etcd are systemd units or host
+# network containers on their own hosts -- so there is nothing for Prometheus to
+# discover and no Service to point a ServiceMonitor at. Each cluster that uses
+# the store lists its own addresses here, which is also why the addresses are
+# not in this repo: same reasoning as alertWebhook.phoneUrl below.
+#
+# EMPTY BY DEFAULT, and empty means no scrape config is rendered at all, which is
+# what a cluster without Mooncake wants. observability/prom-stack/alerts/mooncake-l3.yaml
+# carries the alerts and reads exactly these two job names; without the targets
+# every rule in it evaluates over an empty vector and MooncakeScrapeMissing says so.
+#
+# List EVERY master, primary and standby: the standby holds no data and reports
+# zeroes, and several rules exist to notice when it is not keeping up.
+#
+#   masterTargets: ["10.0.0.1:9003", "10.0.0.2:9003"]   # --metrics_port, default 9003
+#   etcdTargets:   ["10.0.0.1:2379", "10.0.0.2:2379"]   # the members backing election
+mooncake:
+  masterTargets: []
+  etcdTargets: []
+
+
 # alert-webhook's notification targets, as a map (WEBHOOK_URL,
 # WEBHOOK_URL_BUSINESS, ...). Empty = alert-webhook refuses to render; set it
 # per environment or switch enabled.alertWebhook off.

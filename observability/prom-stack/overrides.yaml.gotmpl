@@ -14,6 +14,42 @@ kubeProxy:
 
 prometheus:
   prometheusSpec:
+{{- if or .Values.mooncake.masterTargets .Values.mooncake.etcdTargets }}
+    # Mooncake L3 lives outside the cluster, so its targets are static and come
+    # from the environment file (see `mooncake:` there). This is the chart's own
+    # additionalScrapeConfigs rather than a ScrapeConfig object, so that one
+    # `helmfile apply` leaves the cluster complete -- the alert rules go in via a
+    # postsync hook, and a hand-applied ScrapeConfig next to them is a thing
+    # nobody rebuilding the cluster knows to recreate.
+    #
+    # The job names are load-bearing: alerts/mooncake-l3.yaml matches
+    # job="mooncake-master" and job="mooncake-etcd" exactly.
+    #
+    # A cluster that already has hand-applied ScrapeConfigs for these jobs must
+    # delete them when it starts setting these values, or the same targets are
+    # scraped twice under one job name.
+    additionalScrapeConfigs:
+{{- if .Values.mooncake.masterTargets }}
+      - job_name: mooncake-master
+        scrape_interval: 30s
+        scrape_timeout: 10s
+        static_configs:
+          - targets:
+{{- range .Values.mooncake.masterTargets }}
+              - {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- if .Values.mooncake.etcdTargets }}
+      - job_name: mooncake-etcd
+        scrape_interval: 30s
+        scrape_timeout: 10s
+        static_configs:
+          - targets:
+{{- range .Values.mooncake.etcdTargets }}
+              - {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
     convertClassicHistogramsToNHCB: true
     scrapeClassicHistograms: true
     scrapeNativeHistograms: true
