@@ -238,6 +238,17 @@ sc("failover, old master demoted", {a("ha_writer_accepting"): 0, a("ha_standby_s
 fo = {a("master_key_count"): 0, b("master_key_count"): 9880189}
 sc("failover keeps disk tier", {**fo, b("master_total_file_capacity_bytes"): 30.7e12}, ())
 sc("failover loses disk tier, old gauge stale", fo, ["CapacityDrop"])
+# Both masters report the whole shared pool, and after a failover the demoted one keeps
+# reporting it: measured on a production cluster, an hour later it still showed the same
+# 4 clients and the same disk capacity as the new leader. So the healthy phase here has
+# both mirroring, and the change is only the demoted master finally zeroing -- nothing
+# actually left the pool, so nothing may fire. Summing instead of taking the max reads
+# the mirrored phase as twice the pool and alerts on the drop back to its real size.
+MIRRORED_GAUGES = dict(master_key_count=9880189, master_active_clients=4,
+                       master_total_capacity_bytes=644e9, master_total_file_capacity_bytes=30.7e12)
+sc("demoted master stops mirroring the pool",
+   series={**base(True), **{b(k): v for k, v in MIRRORED_GAUGES.items()}},
+   over={b(k): 0 for k in MIRRORED_GAUGES}, exp=())
 sc("standby not watching", {b("ha_standby_state"): 5}, ["StandbyNotReady"])
 sc("snapshot stalled", {b("ha_snapshot_latest_age_seconds"): 4000}, ["SnapshotNotTrimming"])
 sc("idle store, old snapshot", {b("ha_snapshot_latest_age_seconds"): 90000, b("ha_snapshot_latest_batch"): 7000}, ())
