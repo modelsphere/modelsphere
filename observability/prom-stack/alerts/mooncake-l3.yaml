@@ -7,7 +7,9 @@
 # overrides.yaml.gotmpl renders as the chart's additionalScrapeConfigs. The job names are
 # load-bearing -- every rule below matches them exactly:
 #
-#   job="mooncake-etcd"    the etcd members backing master election and the oplog, port 2379
+#   job="mooncake-etcd"    the etcd members backing master election and the oplog, over plain
+#                          HTTP -- --listen-metrics-urls (2381 by convention), or 2379 where it
+#                          serves metrics without TLS
 #   job="mooncake-master"  EVERY master, primary and standby, --metrics_port (default 9003)
 #
 # Both masters must be scraped: in HA mode the standby is the only one carrying the snapshot

@@ -19,7 +19,7 @@ import subprocess, sys, tempfile, pathlib, yaml
 _here = pathlib.Path(__file__).resolve().parent
 promtool = sys.argv[1] if len(sys.argv) > 1 else "promtool"
 rules_file = sys.argv[2] if len(sys.argv) > 2 else str(_here.parent / "alerts" / "mooncake-l3.yaml")
-spec = yaml.safe_load(open(rules_file))["spec"]
+spec = yaml.safe_load(pathlib.Path(rules_file).read_text())["spec"]
 ALL = {r["alert"] for g in spec["groups"] for r in g["rules"]}
 M, E = 'job="mooncake-master"', 'job="mooncake-etcd"'
 GONE = "gone"
