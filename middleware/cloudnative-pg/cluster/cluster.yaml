@@ -45,17 +45,14 @@ spec:
     initdb:
       database: minimaxh3
       owner: h3
-      # 不指定 secret 的话 CNPG 会自动生成 <cluster>-app,名字由它定。这里显式指定,
-      # 是为了让 Secret 名等于 RW Service 名(见下)。
+      # Without `secret`, CNPG generates one called <cluster>-app. This one is created
+      # by `make app-secret` and is not in git.
+      # ⚠️ Read only by the first initdb: changing it later does not change the
+      #    password in the database.
       #
-      # 这个 Secret 不进 git,由 `make app-secret` 从老 chart 的 Secret 复制过来。
-      # ⚠️ 只在**首次 initdb** 时生效;库已经建好之后改它不会改动库里的密码。
-      #
-      # 名字**故意等于 RW Service 名**(cnpg-rw)。H3 chart 的 database.fromSecret.name
-      # 一个字段同时当「去哪读密码」和「连哪个主机」用(见它 _helpers.tpl 的
-      # databaseUrl),两者不同名的话 values 怎么填都拼不出正确的 DSN。同名之后
-      # H3 侧只要 name=cnpg-rw / passwordKey=password,一行 chart 代码都不用改。
-      # (CNPG 自己建的是 cnpg-{ca,replication,server},不占用 -rw 这个名字。)
+      # It shares its name with the direct Service because older H3 charts took the
+      # host from the Secret's name. Current ones have database.fromSecret.host and
+      # default to cnpg-pooler-rw; the name stays because running releases refer to it.
       secret:
         name: cnpg-rw
 

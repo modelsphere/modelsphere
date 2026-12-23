@@ -54,7 +54,8 @@ will install for the first time; `make helm-list ENV=<env>` names them.
 | cilium-operator | restarts to pick up the one-hour Gateway stream idle timeout; agents and cilium-envoy do not restart and traffic is not interrupted |
 | PostgreSQL | only when you apply the new sizing with `make cluster` in `middleware/cloudnative-pg/`: replicas restart first, then the primary switches over (a few seconds of write unavailability). It is not part of `helm-apply` |
 
-The PgBouncer Pooler is a separate step too: `make pooler` in the same directory.
+The PgBouncer Pooler is a separate step too: `make pooler` in the same directory
+(`make install` there also adds it when it is missing).
 Applications move to it by changing their connection host to `cnpg-pooler-rw`.
 
 ### 5. Models are not upgraded

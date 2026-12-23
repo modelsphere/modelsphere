@@ -238,6 +238,7 @@ but helmfile pulls the real thing:
 | `condition2taint`, `alert-webhook`, `llm-canary-operator` | `chartRepo` (same) | see `versions:` |
 | `console` | `chartRepo` (same) | see `versions:` |
 | `volcano` | `https://volcano-sh.github.io/helm-charts` | `1.15.1` |
+| `cnpg`, `barman-cloud` | `oci://ghcr.io/cloudnative-pg/charts/` | see `versions:` |
 
 Versions are not repeated here on purpose: they live in `versions:` in
 `environments/default.yaml`, and an environment may pin its own (a cluster file
@@ -348,7 +349,7 @@ The two ways it goes wrong look nothing alike, and neither says "storage":
 
 ## Hooks: the things charts do not own
 
-Five manifests are wired to the release they belong to, so a single apply leaves
+Six steps are wired to the release they belong to, so a single apply leaves
 the cluster complete rather than complete-except-for-a-kubectl-step.
 
 | Hook | Release | Event | Flag |
@@ -358,12 +359,14 @@ the cluster complete rather than complete-except-for-a-kubectl-step.
 | `kubectl apply -f nvidia/network-operator/nic-cluster-policy.yaml` | `network-operator` | postsync | `enabled.nicClusterPolicy` (**off**) |
 | `kubectl apply -f scheduler/volcano/pdb.yaml` | `volcano` | postsync | `enabled.volcanoPdb` |
 | `kubectl apply --server-side -k observability/prom-stack/dashboards/` | `kube-prometheus-stack` | postsync | `enabled.llmDashboards` |
+| `make -C middleware/cloudnative-pg init-db` (creates the database and its pooler where missing) | `barman-cloud` | postsync | `enabled.cloudnativePg` (**off**) |
 
-Three more hooks are checks rather than manifests, and they fail the release
+Four more hooks are checks rather than manifests, and they fail the release
 rather than fix anything: cilium's presync `kubectl get crd
 gateways.gateway.networking.k8s.io` (only when `cilium.gatewayAPI`),
 kube-prometheus-stack's presync `kubectl get storageclass <storage.className>`
-(only when `storage.persistence`), and llm-slo's presync namespace create.
+(only when `storage.persistence`), cnpg's presync `make preflight`
+(cert-manager, PodMonitor CRD, Ceph StorageClasses), and llm-slo's presync namespace create.
 
 The DCGM one matters more than it looks: `nvidia/overrides.yaml` sets
 `dcgmExporter.config.create: false` and names a ConfigMap the chart therefore

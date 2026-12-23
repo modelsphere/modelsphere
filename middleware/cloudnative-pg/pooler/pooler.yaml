@@ -5,8 +5,11 @@
 # so the cluster's max_connections does not have to grow with the client count
 # (raising max_connections needs a PostgreSQL restart; adding a Pooler does not).
 #
-# Who does NOT need it: workloads that open one connection per operation and
-# hold none while idle (H3 today). They keep connecting to cnpg-rw directly.
+# This is the default address for applications. Who gains nothing from it:
+# workloads that open one connection per operation and hold none while idle
+# (H3, which goes through it by default anyway). Who must stay on cnpg-rw:
+# workloads that keep session state across transactions (the README lists what
+# counts).
 #
 # Creating this object is invisible to existing clients:
 #   - it creates its own Deployment and a Service named after the Pooler
