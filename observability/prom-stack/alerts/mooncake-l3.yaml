@@ -70,6 +70,14 @@
 #   only catches the all-the-way-to-zero case. Fixing this needs the counter semantics confirmed
 #   against the source first.
 #
+#   Batch and single-key clients are counted separately. A master keeps two disjoint counter
+#   families: master_batch_*_items_total for the batch API and master_*_requests_total for the
+#   single-key API. Measured on live masters: a batch client leaves every non-batch counter at 0
+#   and a single-key client leaves every batch counter at 0, so the traffic rules below sum both
+#   families and cannot double-count. SGLang and vLLM use the batch path; an earlier version of
+#   these rules read only the batch family, and MooncakeL3NoTraffic fired against a single-key
+#   client doing ~50 put/s and ~110 get/s.
+#
 #   No engine-side view. Whether an engine's KV-offload backend is actually storing and reading
 #   is visible only in the engine, not in these metrics: a master can look perfectly healthy while
 #   every engine has given up on it. Pair these rules with the engines' own storage-backend
@@ -182,9 +190,18 @@ spec:
         # engine that looks keys up without checking that they exist would raise it.
         - alert: MooncakeL3ReadFailing
           expr: |
-            sum(rate(master_batch_get_replica_list_failed_items_total{job="mooncake-master"}[5m]))
-              / sum(rate(master_batch_get_replica_list_items_total{job="mooncake-master"}[5m])) > 0.05
-            and sum(rate(master_batch_get_replica_list_items_total{job="mooncake-master"}[5m])) > 1
+            (
+              (sum(rate(master_batch_get_replica_list_failed_items_total{job="mooncake-master"}[5m])) or vector(0))
+              + (sum(rate(master_get_replica_list_failures_total{job="mooncake-master"}[5m])) or vector(0))
+            )
+              / (
+                  (sum(rate(master_batch_get_replica_list_items_total{job="mooncake-master"}[5m])) or vector(0))
+                  + (sum(rate(master_get_replica_list_requests_total{job="mooncake-master"}[5m])) or vector(0))
+                ) > 0.05
+            and (
+                  (sum(rate(master_batch_get_replica_list_items_total{job="mooncake-master"}[5m])) or vector(0))
+                  + (sum(rate(master_get_replica_list_requests_total{job="mooncake-master"}[5m])) or vector(0))
+                ) > 1
           for: 5m
           labels: {severity: critical, channel: infra}
           annotations:
@@ -198,17 +215,38 @@ spec:
           expr: |
             (
               clamp_min(
-                sum(rate(master_batch_put_start_failed_items_total{job="mooncake-master"}[5m]))
-                - sum(rate(master_batch_put_start_object_already_exists_total{job="mooncake-master"}[5m]))
+                (
+                  (sum(rate(master_batch_put_start_failed_items_total{job="mooncake-master"}[5m])) or vector(0))
+                  + (sum(rate(master_put_start_failures_total{job="mooncake-master"}[5m])) or vector(0))
+                )
+                - (
+                    (sum(rate(master_batch_put_start_object_already_exists_total{job="mooncake-master"}[5m])) or vector(0))
+                    + (sum(rate(master_put_start_object_already_exists_total{job="mooncake-master"}[5m])) or vector(0))
+                  )
                 - sum(rate(master_put_start_alloc_failures_total{job="mooncake-master"}[5m])), 0)
-                / sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[5m])) > 0.05
-              and sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[5m])) > 1
+                / (
+                    (sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[5m])) or vector(0))
+                    + (sum(rate(master_put_start_requests_total{job="mooncake-master"}[5m])) or vector(0))
+                  ) > 0.05
+              and (
+                    (sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[5m])) or vector(0))
+                    + (sum(rate(master_put_start_requests_total{job="mooncake-master"}[5m])) or vector(0))
+                  ) > 1
             )
             or
             (
-              sum(rate(master_batch_put_end_failed_items_total{job="mooncake-master"}[5m]))
-                / sum(rate(master_batch_put_end_items_total{job="mooncake-master"}[5m])) > 0.05
-              and sum(rate(master_batch_put_end_items_total{job="mooncake-master"}[5m])) > 1
+              (
+                (sum(rate(master_batch_put_end_failed_items_total{job="mooncake-master"}[5m])) or vector(0))
+                + (sum(rate(master_put_end_failures_total{job="mooncake-master"}[5m])) or vector(0))
+              )
+                / (
+                    (sum(rate(master_batch_put_end_items_total{job="mooncake-master"}[5m])) or vector(0))
+                    + (sum(rate(master_put_end_requests_total{job="mooncake-master"}[5m])) or vector(0))
+                  ) > 0.05
+              and (
+                    (sum(rate(master_batch_put_end_items_total{job="mooncake-master"}[5m])) or vector(0))
+                    + (sum(rate(master_put_end_requests_total{job="mooncake-master"}[5m])) or vector(0))
+                  ) > 1
             )
           for: 5m
           labels: {severity: critical, channel: infra}
@@ -220,8 +258,14 @@ spec:
         # rule sees it.
         - alert: MooncakeL3NoTraffic
           expr: |
-            sum(rate(master_batch_get_replica_list_items_total{job="mooncake-master"}[15m])) == 0
-            and sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[15m])) == 0
+            (
+              (sum(rate(master_batch_get_replica_list_items_total{job="mooncake-master"}[15m])) or vector(0))
+              + (sum(rate(master_get_replica_list_requests_total{job="mooncake-master"}[15m])) or vector(0))
+            ) == 0
+            and (
+                  (sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[15m])) or vector(0))
+                  + (sum(rate(master_put_start_requests_total{job="mooncake-master"}[15m])) or vector(0))
+                ) == 0
             and max(master_active_clients{job="mooncake-master"}) > 0
           for: 30m
           labels: {severity: warning, channel: infra}
@@ -234,12 +278,21 @@ spec:
       rules:
         # No pool-occupancy alert: a cache pool is meant to run full and evict.
         # MooncakeAllocFailuresHigh covers the case where eviction cannot keep up.
+        # The 1h baseline keeps the pre-restart high-water mark, so without a gate any master
+        # restart makes these fire for a full hour -- measured: run 4's healthy phase was still
+        # reporting MooncakeClientsLost from the kills in run 3. Both baseline terms are therefore
+        # gated on "no master was missing at any point in the last hour". A master that is actually
+        # down is covered by MooncakeNoServingMaster and the target rules, so nothing is lost; the
+        # cost is that a genuine capacity or client loss within an hour of a restart is not alerted.
         - alert: MooncakeClientsLost
           expr: |
             max(master_client_liveness_offline_clients{job="mooncake-master"}) > 0
             or
-            sum(master_active_clients{job="mooncake-master"})
-              < 0.8 * max_over_time(sum(master_active_clients{job="mooncake-master"})[1h:1m])
+            (
+              sum(master_active_clients{job="mooncake-master"})
+                < 0.8 * max_over_time(sum(master_active_clients{job="mooncake-master"})[1h:1m])
+            and min_over_time(min(up{job="mooncake-master"})[1h:1m]) > 0
+            )
           for: 10m
           labels: {severity: warning, channel: infra}
           annotations:
@@ -251,15 +304,18 @@ spec:
         # so only the master holding keys is read.
         - alert: MooncakeCapacityDrop
           expr: |
-            label_replace(
-              sum(master_total_capacity_bytes{job="mooncake-master"})
-                < 0.9 * max_over_time(sum(master_total_capacity_bytes{job="mooncake-master"})[1h:1m]),
-              "pool", "DRAM", "", "")
-            or
-            label_replace(
-              sum(master_total_file_capacity_bytes{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)
-                < 0.9 * max_over_time(sum(master_total_file_capacity_bytes{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)[1h:1m]),
-              "pool", "disk", "", "")
+            (
+              label_replace(
+                sum(master_total_capacity_bytes{job="mooncake-master"})
+                  < 0.9 * max_over_time(sum(master_total_capacity_bytes{job="mooncake-master"})[1h:1m]),
+                "pool", "DRAM", "", "")
+              or
+              label_replace(
+                sum(master_total_file_capacity_bytes{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)
+                  < 0.9 * max_over_time(sum(master_total_file_capacity_bytes{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)[1h:1m]),
+                "pool", "disk", "", "")
+            )
+            and on() min_over_time(min(up{job="mooncake-master"})[1h:1m]) > 0
           for: 5m
           labels: {severity: warning, channel: infra}
           annotations:
@@ -271,8 +327,14 @@ spec:
         - alert: MooncakeAllocFailuresHigh
           expr: |
             sum(rate(master_put_start_alloc_failures_total{job="mooncake-master"}[15m]))
-              / sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[15m])) > 0.2
-            and sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[15m])) > 1
+              / (
+                  (sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[15m])) or vector(0))
+                  + (sum(rate(master_put_start_requests_total{job="mooncake-master"}[15m])) or vector(0))
+                ) > 0.2
+            and (
+                  (sum(rate(master_batch_put_start_items_total{job="mooncake-master"}[15m])) or vector(0))
+                  + (sum(rate(master_put_start_requests_total{job="mooncake-master"}[15m])) or vector(0))
+                ) > 1
           for: 15m
           labels: {severity: warning, channel: infra}
           annotations:
