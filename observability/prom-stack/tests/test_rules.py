@@ -14,6 +14,8 @@ nothing. The fresh-scrape-target guards are exactly that shape.
 
   make rules-test                      # from observability/prom-stack
   python3 test_rules.py [promtool] [rules.yaml]
+
+Needs promtool (ships with Prometheus) and PyYAML.
 """
 import subprocess, sys, tempfile, pathlib, yaml
 
@@ -261,7 +263,10 @@ def _fresh():
         if E in k: continue                      # etcd has been up all along
         v = s[k]
         n = 0 if isinstance(v, tuple) else v     # counters: one sample, so no rate
-        s[k] = "raw:_x109 %g x0" % n if False else "raw:_x109 %gx0" % n
+        # Not %g: it keeps 6 significant digits, so master_key_count=9880189 would be
+        # written as 9.88019e+06. Nothing here compares it against history, but a later
+        # raw scenario might, and a value that is quietly wrong is the worst kind.
+        s[k] = "raw:_x109 %sx0" % (int(n) if float(n).is_integer() else repr(float(n)))
     return s
 # exp=() alone proves nothing here: `for: 30m` cannot be satisfied by a series that
 # exists for one evaluation, so the alert could never reach firing with or without the
