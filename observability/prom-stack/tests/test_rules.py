@@ -2,15 +2,12 @@
 """Unit-test ../alerts/mooncake-l3.yaml with promtool on synthetic series.
 
 Each scenario is healthy for 1h, then changes; at t=110m the EXACT set of firing
-alerts is asserted, so both a missed and a spurious alert fail -- a rule that
-stays quiet when it should not is as much a failure here as a spurious page.
-Every rule must fire in at least one scenario, otherwise the run fails, so a
-rule cannot be added without a case that exercises it.
+alerts is asserted, so a missed alert fails as loudly as a spurious one. Every
+rule must fire in at least one scenario, otherwise the run fails.
 
-Some scenarios also assert the set of PENDING alerts. That is not redundant: a
-guard whose condition is shorter than the rule's `for:` can never change whether
-the alert fires, so a firing-only assertion passes with or without it and proves
-nothing. MooncakeL3NoTraffic's fresh-scrape-target guard is exactly that shape.
+Some scenarios also assert the PENDING set, which is the only way to cover a guard
+whose condition is shorter than the rule's `for:`: such a guard cannot change
+whether the alert fires, so a firing-only assertion passes either way.
 
   make rules-test                      # from observability/prom-stack
   python3 test_rules.py [promtool] [rules.yaml]
@@ -89,9 +86,8 @@ def edown(*ids): return {k: (0 if k.startswith("up{") else GONE) for k in base(T
                          if any(f'instance="e{i}"' in k for i in ids)}
 
 def values(h, f):
-    # "raw:<promtool values>" passes straight through: the h/f pair says "healthy for
-    # an hour, then this", which cannot express a series that appears seconds before
-    # the evaluation -- and that timing is exactly what the fresh-target guards read.
+    # "raw:<promtool values>" passes straight through: the h/f pair cannot express a
+    # series that appears just before the evaluation, which is the fresh-target case.
     if isinstance(h, str) and h.startswith("raw:"): return h[4:]
     out, last = [], 0
     if h is None: out.append("_x60")
@@ -263,9 +259,7 @@ def _fresh():
         if E in k: continue                      # etcd has been up all along
         v = s[k]
         n = 0 if isinstance(v, tuple) else v     # counters: one sample, so no rate
-        # Not %g: it keeps 6 significant digits, so master_key_count=9880189 would be
-        # written as 9.88019e+06. Nothing here compares it against history, but a later
-        # raw scenario might, and a value that is quietly wrong is the worst kind.
+        # Not %g: 6 significant digits turns master_key_count=9880189 into 9.88019e+06.
         s[k] = "raw:_x109 %sx0" % (int(n) if float(n).is_integer() else repr(float(n)))
     return s
 # exp=() alone proves nothing here: `for: 30m` cannot be satisfied by a series that

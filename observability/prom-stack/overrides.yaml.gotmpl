@@ -17,19 +17,9 @@ prometheus:
 {{- $mcMasters := dig "mooncake" "masterTargets" list .Values }}
 {{- $mcEtcd := dig "mooncake" "etcdTargets" list .Values }}
 {{- if or $mcMasters $mcEtcd }}
-    # Mooncake L3 lives outside the cluster, so its targets are static and come
-    # from the environment file (see `mooncake:` there). This is the chart's own
-    # additionalScrapeConfigs rather than a ScrapeConfig object, so that one
-    # `helmfile apply` leaves the cluster complete -- the alert rules go in via a
-    # postsync hook, and a hand-applied ScrapeConfig next to them is a thing
-    # nobody rebuilding the cluster knows to recreate.
-    #
-    # The job names are load-bearing: alerts/mooncake-l3.yaml matches
-    # job="mooncake-master" and job="mooncake-etcd" exactly.
-    #
-    # A cluster that already has hand-applied ScrapeConfigs for these jobs must
-    # delete them when it starts setting these values, or the same targets are
-    # scraped twice under one job name.
+    # Mooncake L3 lives outside the cluster: static targets, from the environment
+    # file (see `mooncake:` there). The job names are load-bearing -- every rule in
+    # alerts/mooncake-l3.yaml matches them exactly.
     additionalScrapeConfigs:
 {{- if $mcMasters }}
       - job_name: mooncake-master

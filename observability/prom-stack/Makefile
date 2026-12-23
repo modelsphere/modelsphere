@@ -22,10 +22,7 @@ rules-dry:
 	kubectl apply -f ./alerts/ --dry-run=server
 
 # Unit-test the alert rules against synthetic series -- no cluster involved.
-# Needs promtool on PATH (it ships with Prometheus) and PyYAML. Asserts the exact set of
-# firing alerts per scenario, and for some the pending set too, so a guard that
-# the rule's `for:` outlasts is still covered. Not wired into CI yet: that needs
-# a pinned promtool download and a regenerated .github/workflows/actions.lock.
+# Needs promtool (ships with Prometheus) and PyYAML. Not in CI yet: see #130.
 rules-test:
 	python3 ./tests/test_rules.py
 
