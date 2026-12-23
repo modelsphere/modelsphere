@@ -678,6 +678,24 @@ llmCanaryOperator:
 #
 #   masterTargets: ["10.0.0.1:9003", "10.0.0.2:9003"]   # --metrics_port, default 9003
 #   etcdTargets:   ["10.0.0.1:2379", "10.0.0.2:2379"]   # the members backing election
+#
+# Entries are `host:port` and go in verbatim -- no scheme. Writing
+# "http://10.0.0.1:9003" renders valid YAML and an invalid target, which shows up
+# only when Prometheus reloads.
+#
+# Both jobs are scraped over plain HTTP, so the addresses must serve /metrics
+# without TLS. An etcd with client-cert TLS on 2379 would simply be unreachable,
+# and that failure is NOT silent in a useful way: the target goes down and
+# MooncakeEtcdNoQuorum -- severity critical -- fires on a perfectly healthy
+# cluster. etcd's own --listen-metrics-urls gives a separate plain-HTTP port for
+# exactly this; point etcdTargets at that rather than at the client port.
+#
+# Switching a cluster from a hand-applied ScrapeConfig to these values: delete the
+# old object, then check `count(up{job="mooncake-master"})` against the number of
+# masters. While both exist the same targets are scraped twice under one job name,
+# and nothing alerts on it -- the failure-ratio rules double numerator and
+# denominator alike, so only the absolute rates are wrong, which reads as traffic
+# rather than as a fault.
 mooncake:
   masterTargets: []
   etcdTargets: []
