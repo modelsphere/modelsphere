@@ -235,20 +235,38 @@ sc("failover, old master demoted", {a("ha_writer_accepting"): 0, a("ha_standby_s
    a("ha_snapshot_latest_present"): 1, a("ha_snapshot_durable_batch"): 7000, a("ha_snapshot_latest_batch"): 6970,
    b("ha_writer_accepting"): 1, b("ha_standby_state"): 0, b("ha_writer_durable_sequence"): 1000510,
    b("ha_snapshot_active"): 0}, ())
-fo = {a("master_key_count"): 0, b("master_key_count"): 9880189}
+# A new leader takes over the clients and the DRAM pool along with the keys; only the disk
+# tier is at risk of not being learned. Leaving the new leader at zero clients and zero DRAM
+# would model a state worth alerting on, and now does: before the key-count gate, the demoted
+# master's stale copy stood in for the leader and kept these scenarios quiet.
+fo = {a("master_key_count"): 0, b("master_key_count"): 9880189,
+      b("master_active_clients"): 4, b("master_total_capacity_bytes"): 644e9}
 sc("failover keeps disk tier", {**fo, b("master_total_file_capacity_bytes"): 30.7e12}, ())
 sc("failover loses disk tier, old gauge stale", fo, ["CapacityDrop"])
-# Both masters report the whole shared pool, and after a failover the demoted one keeps
-# reporting it: measured on a production cluster, an hour later it still showed the same
-# 4 clients and the same disk capacity as the new leader. So the healthy phase here has
-# both mirroring, and the change is only the demoted master finally zeroing -- nothing
-# actually left the pool, so nothing may fire. Summing instead of taking the max reads
-# the mirrored phase as twice the pool and alerts on the drop back to its real size.
-MIRRORED_GAUGES = dict(master_key_count=9880189, master_active_clients=4,
-                       master_total_capacity_bytes=644e9, master_total_file_capacity_bytes=30.7e12)
-sc("demoted master stops mirroring the pool",
-   series={**base(True), **{b(k): v for k, v in MIRRORED_GAUGES.items()}},
-   over={b(k): 0 for k in MIRRORED_GAUGES}, exp=())
+# A failover leaves two measured shapes, and the rules have to survive both.
+#
+# 1. The handover itself: for a scrape or two BOTH masters hold keys and report the whole
+#    shared pool, because it is mirrored, not partitioned. Nothing has left the pool, so
+#    nothing may fire -- but a sum reads that phase as twice the pool and then alerts on the
+#    drop back to its real size for as long as the 1h baseline remembers the phantom peak.
+OVERLAP = dict(master_key_count=9880189, master_active_clients=4,
+               master_total_capacity_bytes=644e9, master_total_file_capacity_bytes=30.7e12)
+sc("failover overlap, then the demoted master drops out", series={**base(True),
+   **{b(k): v for k, v in OVERLAP.items()}}, over={b(k): 0 for k in OVERLAP}, exp=())
+#
+# 2. What the demoted master settles into, measured 80 minutes after a production failover:
+#    key count and DRAM zeroed, but still reporting the leader's client count and the
+#    leader's disk capacity, indefinitely. Those two stale gauges are why max alone is not
+#    enough: it would hold the stale copy and hide a real loss on the leader. The key-count
+#    gate drops the demoted master, so the leader's own numbers are what is read.
+STALE = {b("master_key_count"): 0, b("master_total_capacity_bytes"): 0,
+         b("master_active_clients"): 4, b("master_total_file_capacity_bytes"): 30.7e12}
+sc("demoted master stale, leader loses the disk tier",
+   series={**base(True), **{b(k): v for k, v in OVERLAP.items()}},
+   over={**STALE, a("master_total_file_capacity_bytes"): 0}, exp=["CapacityDrop"])
+sc("demoted master stale, leader loses clients",
+   series={**base(True), **{b(k): v for k, v in OVERLAP.items()}},
+   over={**STALE, a("master_active_clients"): 2}, exp=["ClientsLost"])
 sc("standby not watching", {b("ha_standby_state"): 5}, ["StandbyNotReady"])
 sc("snapshot stalled", {b("ha_snapshot_latest_age_seconds"): 4000}, ["SnapshotNotTrimming"])
 sc("idle store, old snapshot", {b("ha_snapshot_latest_age_seconds"): 90000, b("ha_snapshot_latest_batch"): 7000}, ())

@@ -294,17 +294,20 @@ spec:
         # gated on "no master was missing at any point in the last hour". A master that is actually
         # down is covered by MooncakeNoServingMaster and the target rules, so nothing is lost; the
         # cost is that a genuine capacity or client loss within an hour of a restart is not alerted.
-        # The client count is aggregated with max for the same reason as the capacity pools below:
-        # it is mirrored, not partitioned. Measured on a production cluster: an hour after a
-        # failover both masters were still reporting the same 4 clients, so a sum read 8 and would
-        # have alerted the moment the demoted one zeroed.
+        # The client count needs the same treatment as the capacity pools below: read only the
+        # serving master, with max. Measured on a production cluster 80 minutes after a failover,
+        # the demoted master had zeroed its key count and its DRAM but was STILL reporting the
+        # leader's 4 clients and the leader's disk capacity. So a sum read 8 clients, and a bare
+        # max would hold that stale 4 and hide a real drop on the leader; the key-count gate drops
+        # the demoted master from both. With no master holding keys the term is empty and cannot
+        # fire; MooncakeIndexWiped owns that state, and the offline-clients branch stays ungated.
         - alert: MooncakeClientsLost
           expr: |
             max(master_client_liveness_offline_clients{job="mooncake-master"}) > 0
             or
             (
-              max(master_active_clients{job="mooncake-master"})
-                < 0.8 * max_over_time(max(master_active_clients{job="mooncake-master"})[1h:1m])
+              max(master_active_clients{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)
+                < 0.8 * max_over_time(max(master_active_clients{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)[1h:1m])
             and min_over_time(min(up{job="mooncake-master"})[1h:1m]) > 0
             )
           for: 10m
@@ -314,8 +317,9 @@ spec:
             description: "A client is marked offline, or active clients fell more than 20% within 1h."
 
         # The disk tier can drop to zero after a master failover, when the new leader does not
-        # learn the stores' disk capacity. A demoted master keeps exporting its old disk capacity,
-        # so only the master holding keys is read.
+        # learn the stores' disk capacity. A demoted master keeps exporting its old disk capacity
+        # indefinitely but zeroes its key count, so the key-count gate is what tells the two apart:
+        # only the master holding keys is read.
         # max, never sum: every master reports the whole shared pool, so a failover where both
         # report it for one scrape doubles a sum and the 1h baseline keeps that phantom peak for
         # an hour. Measured on a production cluster: the disk sum went 27.94 -> 55.87 -> 27.94 TiB
@@ -324,8 +328,8 @@ spec:
           expr: |
             (
               label_replace(
-                max(master_total_capacity_bytes{job="mooncake-master"})
-                  < 0.9 * max_over_time(max(master_total_capacity_bytes{job="mooncake-master"})[1h:1m]),
+                max(master_total_capacity_bytes{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)
+                  < 0.9 * max_over_time(max(master_total_capacity_bytes{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)[1h:1m]),
                 "pool", "DRAM", "", "")
               or
               label_replace(
