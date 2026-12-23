@@ -660,42 +660,22 @@ name: ""
 llmCanaryOperator:
   image: {}
 
-# Mooncake L3 (KV-cache offload store) scrape targets.
+# Mooncake L3 (KV-cache offload store) scrape targets. Mooncake runs outside the
+# cluster, so there is nothing to discover: each cluster lists its own addresses,
+# which is also why they are not in this repo. Empty renders no scrape config at
+# all. The alerts in observability/prom-stack/alerts/mooncake-l3.yaml read exactly
+# these two job names.
 #
-# Mooncake runs OUTSIDE the cluster -- masters and etcd are systemd units or host
-# network containers on their own hosts -- so there is nothing for Prometheus to
-# discover and no Service to point a ServiceMonitor at. Each cluster that uses
-# the store lists its own addresses here, which is also why the addresses are
-# not in this repo: same reasoning as alertWebhook.phoneUrl below.
+#   masterTargets: ["10.0.0.1:9003", "10.0.0.2:9003"]  # EVERY master, primary and standby
+#   etcdTargets:   ["10.0.0.1:2379", "10.0.0.2:2379"]  # the members backing election
 #
-# EMPTY BY DEFAULT, and empty means no scrape config is rendered at all, which is
-# what a cluster without Mooncake wants. observability/prom-stack/alerts/mooncake-l3.yaml
-# carries the alerts and reads exactly these two job names; without the targets
-# every rule in it evaluates over an empty vector and MooncakeScrapeMissing says so.
-#
-# List EVERY master, primary and standby: the standby holds no data and reports
-# zeroes, and several rules exist to notice when it is not keeping up.
-#
-#   masterTargets: ["10.0.0.1:9003", "10.0.0.2:9003"]   # --metrics_port, default 9003
-#   etcdTargets:   ["10.0.0.1:2379", "10.0.0.2:2379"]   # the members backing election
-#
-# Entries are `host:port` and go in verbatim -- no scheme. Writing
-# "http://10.0.0.1:9003" renders valid YAML and an invalid target, which shows up
-# only when Prometheus reloads.
-#
-# Both jobs are scraped over plain HTTP, so the addresses must serve /metrics
-# without TLS. An etcd with client-cert TLS on 2379 would simply be unreachable,
-# and that failure is NOT silent in a useful way: the target goes down and
-# MooncakeEtcdNoQuorum -- severity critical -- fires on a perfectly healthy
-# cluster. etcd's own --listen-metrics-urls gives a separate plain-HTTP port for
-# exactly this; point etcdTargets at that rather than at the client port.
-#
-# Switching a cluster from a hand-applied ScrapeConfig to these values: delete the
-# old object, then check `count(up{job="mooncake-master"})` against the number of
-# masters. While both exist the same targets are scraped twice under one job name,
-# and nothing alerts on it -- the failure-ratio rules double numerator and
-# denominator alike, so only the absolute rates are wrong, which reads as traffic
-# rather than as a fault.
+# `host:port`, no scheme -- a scheme renders valid YAML and an invalid target.
+# Both jobs scrape plain HTTP, so point etcdTargets at etcd's --listen-metrics-urls
+# port, not the client port: client-cert TLS on 2379 makes the target unreachable
+# and MooncakeEtcdNoQuorum (critical) then fires on a healthy cluster.
+# Replacing a hand-applied ScrapeConfig: delete it, then check
+# count(up{job="mooncake-master"}) -- while both exist the same targets are scraped
+# twice under one job name and nothing alerts on it.
 mooncake:
   masterTargets: []
   etcdTargets: []
