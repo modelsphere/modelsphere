@@ -21,6 +21,9 @@
 # rook-ceph this helmfile had previously installed.
 enabled:
   cilium: true
+  # Off, as in kind.yaml: the per-run suite does not exercise Higress, and its
+  # gateway would fetch wasm plugins from public registries on every run.
+  higress: false
   # Rook stays off (the default): the cluster is expected to already have a
   # StorageClass, named in storage.className. The rook releases are
   # part=infra, so turning them on does not put Ceph in the per-run install,

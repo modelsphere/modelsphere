@@ -1,0 +1,16 @@
+# Lets httproute-higress.yaml (in llm-route, where the Gateway admits routes)
+# send traffic to the Higress gateway Service in higress-system.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: llm-route-to-higress
+  namespace: higress-system
+spec:
+  from:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    namespace: llm-route
+  to:
+  - group: ""
+    kind: Service
+    name: higress-gateway

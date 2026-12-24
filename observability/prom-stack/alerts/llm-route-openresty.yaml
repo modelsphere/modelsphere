@@ -50,7 +50,7 @@ spec:
           labels:
             severity: warning
             namespace: llm-route
-            channel: bussiense
+            channel: business
           annotations:
             summary: >-
               openresty HTTP success rate below 99%
@@ -68,7 +68,7 @@ spec:
           labels:
             severity: critical
             namespace: llm-route
-            channel: bussiense
+            channel: business
           annotations:
             summary: >-
               openresty HTTP success rate below 95%

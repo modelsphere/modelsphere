@@ -6,7 +6,8 @@ step. If you already have a Kubernetes cluster, the quick start in
 
 The diagram shows what you end up with. Requests enter through the routing
 layer (openresty, then the cache-aware router), which autoconfig keeps pointed
-at the engine pods. The engines (SGLang or vLLM, each with a hang-watcher)
+at the engine pods. Clients reach it through Higress, an OpenAI-compatible
+entry with an API key per caller ([higress.md](higress.md)). The engines (SGLang or vLLM, each with a hang-watcher)
 serve them. bodylog records every request, and from those records the scaling
 components decide how many engine replicas each model runs.
 
@@ -26,7 +27,7 @@ components decide how many engine replicas each model runs.
 | A | 2. Node prep | `make setup-all` | the nodes already run a cluster, or another tool prepared them |
 | A | 3. GPU node prep | `make gpu-prep` | the driver and container toolkit are already installed |
 | B | 4. Create the cluster | `kubeadm init` / `join` | you already have a cluster |
-| C | 5. Cluster prerequisites | `make helm-bootstrap` | no Gateway, no PriorityClass of yours, and `cilium.gatewayAPI` left off (the default) |
+| C | 5. Cluster prerequisites | `make helm-bootstrap ENV=<env>` | only on a first install with no Gateway, no PriorityClass of yours and `cilium.gatewayAPI` left off (the default). Required on every upgrade: it applies the charts' CRDs, which helm does not |
 | C | 6. Install the stack | `make helm-apply ENV=<env>` | never -- this is the step |
 | C | 7. Gateway objects | `kubectl apply -f gateway-api/openresty/` | the routing layer only serves traffic inside the cluster |
 | C | 8. Deploy a model | `helm install` | you are installing infrastructure now and models later |
@@ -53,6 +54,7 @@ cluster:
 | `kubectl`, pointed at that cluster | `kubectl config current-context` |
 | helm ≥ 3.8 and helmfile ≥ 1.0 | install them yourself; tested on helm v4.3.0 + helmfile 1.8.0 |
 | the helm-diff plugin | `make helm-deps` -- once per machine, and not optional: `helmfile apply` shells out to it |
+| `python3` | `make helm-bootstrap` reads helmfile's release list with it; check an air-gapped control machine has one |
 
 And for **Parts A and B** — preparing machines and creating a cluster. Skip
 these if you already have one:
@@ -240,6 +242,43 @@ on; a cluster that already has its own comments them down to `false`.
 
 ### On a cluster you already have
 
+**`enabled: false` uninstalls.** The keys under `enabled:` say what this repo
+manages, and helmfile removes a release that is marked not-installed. On a
+cluster that already runs some of these components -- including one installed
+from this repo earlier -- the first apply with a fresh environment file deletes
+every component the file turns off. `environments/default.yaml`, which every
+environment loads first, has `cilium: false`, so a cluster whose CNI came from
+here loses it and stops being able to start pods.
+
+Take an inventory first and write the environment file to match:
+
+```bash
+helm ls -A                      # what the cluster runs
+make helm-list ENV=<env>        # what this repo manages, and which are enabled
+make helm-diff ENV=<env>        # and read the removals
+```
+
+A component the cluster has and this repo should not touch has no `enabled` key
+for it -- leave it out of the helmfile's reach, or set the key true and let the
+repo own it from now on.
+
+**Upgrading a stack that is already installed** also needs `make helm-bootstrap
+ENV=<env>` (or `make helm-crds ENV=<env>`) first: helm installs a chart's `crds/`
+only on the first install, so a chart that gained a CRD since the installed
+version cannot even be rendered, and one such release ends the whole run. Pass
+the same ENV you will apply with -- the environment decides which releases are
+installed and which versions they pin. It overwrites the CRDs of every enabled
+chart with the version that chart pins, newer or not: a CRD upgraded by hand or
+by another installer (prometheus-operator's, NFD's) is rolled back to the
+pinned one on every run. `CRD_RELEASES=<words>` limits it to charts whose
+reference contains those words.
+
+A release this run will **install** does not appear in the diff at all: both
+`helm-diff` and `helm-apply` pass `--skip-diff-on-install`, without which a
+single release that cannot be rendered against the current cluster ends the run
+and prints nothing. So the diff is the changes to what is already there; what is
+new, `make helm-list ENV=<env>` names.
+
 A cluster with its own CNI, its own GPU device plugin, its own scheduler and
 storage needs **only the inference modules** -- the routing layer, the autoscaler
 and the engines. Everything else in the table below is turned off, which is one
@@ -292,9 +331,11 @@ model routing and autoscaling. Their API groups move with the chart versions
 `versions:` pins, so read them off your own render rather than from here:
 `make helm-diff` shows all of it, CRDs included, before anything is applied.
 
-**Steps 5 and 7 are optional here.** `make helm-bootstrap` installs the Gateway
-API CRDs and the PriorityClasses -- needed only if you use the Gateway objects in
-step 7, or if your model values name a PriorityClass. The routing layer serves
+**Step 7 is optional here, and step 5 is not.** `make helm-bootstrap` installs
+the Gateway API CRDs and the PriorityClasses -- needed only if you use the
+Gateway objects in step 7, or if your model values name a PriorityClass -- but it
+also applies the CRDs the charts carry, which helm does not update on upgrade,
+and that part a cluster already running this stack does need. The routing layer serves
 through its own Service either way; the Gateway is for exposing it outside the
 cluster. Without Cilium you do not need it at all: point `gatewayClassName:` in
 `gateway-api/openresty/gateway-openresty.yaml` at your own Gateway API
@@ -312,10 +353,11 @@ objects are cluster-wide -- installed once per cluster, not once per
 person.*
 
 ```bash
-make helm-bootstrap   # Gateway API CRDs + PriorityClasses
+make helm-bootstrap ENV=<env>   # Gateway API CRDs + PriorityClasses + chart CRDs
 ```
 
-`helm-bootstrap` is plain `kubectl apply` for the two things no chart owns:
+`helm-bootstrap` is plain `kubectl apply` for the things no chart owns, or that
+helm will not update:
 
 - **Gateway API CRDs** — needed by two independent things: the Gateway objects
   in step 7, and Cilium itself when `cilium.gatewayAPI` is on, which is off by
@@ -379,13 +421,15 @@ diffed or re-applied on its own -- `SELECTOR` is passed to helmfile as `-l`:
 make helm-apply ENV=<env> SELECTOR=name=cilium        # one release
 make helm-apply ENV=<env> SELECTOR=tier=observability # or a group: cni, storage,
                                                       # observability, gpu, llmgate,
-                                                      # operator, scheduler, model
+                                                      # operator, scheduler,
+                                                      # middleware, model
 ```
 
 | Release | `tier` | Whose | Turn it off when | Check it came up |
 |---|---|---|---|---|
 | `openresty` | `llmgate` | ModelSphere | -- it is the routing layer | `kubectl -n llm-route get deploy openresty` |
 | `autoconfig` | `llmgate` | ModelSphere | -- it feeds the routing layer | `kubectl -n llm-route get deploy autoconfig`, and `kubectl get modelroutes -A` once a model is in |
+| `higress`, `higress-llm` | `llmgate` | upstream, ModelSphere | an offline install (`registryMode` mirror or rewrite): the gateway fetches its wasm plugins from the internet. See [higress.md](higress.md) | `kubectl -n higress-system get deploy higress-gateway higress-controller`, `kubectl get wasmplugin -n higress-system` (six plugins) |
 | `bodylog`, `bodylog-exporter` | `llmgate` | ModelSphere | you do not want per-request records, or have nowhere to keep them (they need a node and a local path) | `kubectl -n llm-route get pods -l app.kubernetes.io/name=bodylog` |
 | `llmscaleoperator`, `llm-slo` | `operator` | ModelSphere | you scale by hand | `kubectl -n llmscaleoperator-system get deploy`, `kubectl -n llm-scaler get pods` |
 | `llm-canary-operator` | `operator` | ModelSphere | you do not run canaries | `kubectl -n llm-canary-operator-system get deploy` |
@@ -399,6 +443,7 @@ make helm-apply ENV=<env> SELECTOR=tier=observability # or a group: cni, storage
 | `descheduler` | `observability` | upstream | you do not want pods moved for you | `kubectl -n kube-system get cronjob descheduler` |
 | `node-problem-detector`, `condition2taint` | `observability` | upstream, ModelSphere | node faults are somebody else's monitoring | `kubectl -n node-problem-detector get ds`, `get deploy condition2taint` |
 | `rook-ceph`, `rook-ceph-cluster`, `ceph-csi-drivers` | `storage` | upstream | the cluster has a StorageClass, or you want none -- **off by default** | `kubectl get sc` |
+| `cnpg`, `barman-cloud` | `middleware` | upstream | no application needs a shared PostgreSQL -- **off by default**, see [its README](../middleware/cloudnative-pg/README.md) | `kubectl -n middleware get cluster` |
 
 Or all at once: `helm list -A` should show every enabled release `deployed`, and
 `kubectl get pods -A` nothing outside `Running`/`Completed`.

@@ -42,20 +42,65 @@ helm upgrade --install --namespace cert-manager --create-namespace \
 `crds.enabled` must be on: cert-manager does not install the CRDs by default, and without them
 the plugin's Issuer/Certificate fail to apply (`no matches for kind`).
 
-## Install
+## Install with helmfile
 
-The order cannot be changed (the Cluster needs the plugin's CRDs):
+Off by default. In the cluster's environment file:
+
+```yaml
+enabled:
+  cloudnativePg: true
+```
+
+`make helm-apply` then installs the operator and the backup plugin, and creates whatever is
+missing in the `middleware` namespace: the credentials and the database (`cnpg`), and its
+pooler (`cnpg-pooler-rw`).
+What it does not do:
+
+- **Take the first base backup.** Run `make status` until 3/3 is healthy, then
+  `make backup-now` (it cannot be skipped, see below).
+- **Touch an existing database.** A change to `cluster/` or `pooler/` still goes through
+  `make cluster` / `make pooler`.
+- **Recognise a database under another name.** It looks for the `Cluster` `cnpg` in
+  `middleware` only. If yours is named differently or lives elsewhere, a second 3 x 16Gi database
+  is created next to it, and `make helm-diff` does not show that. Leave the switch off there.
+- **Preserve hand-set helm values.** Over a manual install, both releases are upgraded in place
+  to the versions in `environments/default.yaml` with the values `make install` uses; anything
+  else set by hand is dropped, and a list in an override replaces the whole list. Copy it into `cloudnativePg.operatorOverrides` /
+  `cloudnativePg.pluginOverrides` in the environment file and look at `make helm-diff` first.
+  The plugin's `sidecarImage` matters most: it runs inside the database pods, so changing it can
+  restart them.
+- **Uninstall.** Setting the switch back to `false` leaves everything running.
+- **Work offline.** It is refused under `registryMode: rewrite` and `mirror`.
+
+If creating the database fails after the plugin is installed, fix the cause and run
+`make init-db` here: helmfile does not repeat the hook for a release that did not change.
+
+## Install by hand
 
 ```bash
 cd middleware/cloudnative-pg
-make install                      # 1. operator + barman-cloud backup plugin
-make app-secret                   # 2. application credentials (see below)
-make cluster-dry && make cluster  # 3. bucket + ObjectStore + Cluster
-make status                       # wait for 3/3 healthy
-make backup-now                   # 4. take a base backup right away (do not skip; see below)
+make install      # operator, backup plugin, credentials, database, PgBouncer pooler
+make status       # wait for 3/3 healthy
+make backup-now   # take a base backup right away (do not skip; see below)
 ```
 
-**Step 4 cannot be skipped**: the first automatic base backup only happens at 03:00 that day,
+`make install` checks the prerequisites, then runs these in a fixed order (the Cluster needs
+the plugin's CRDs). Each is also a target of its own:
+
+| Target | What | `make install` on a cluster that already has it |
+|---|---|---|
+| `setup`, `plugin` | operator, barman-cloud backup plugin | upgrades in place |
+| `app-secret` | application credentials (see below) | leaves it alone |
+| `cluster` | bucket + ObjectStore + Cluster | leaves it alone |
+| `pooler` | PgBouncer in front of the primary (see below) | leaves it alone |
+
+To upgrade only the operator or the plugin, run `make setup` or `make plugin`: they skip the
+prerequisite check, which `make install` fails without the Ceph StorageClasses, for one.
+
+`setup` and `plugin` drop helm values that were set by hand and are not in the Makefile or
+`overrides.yaml`.
+
+**`make backup-now` cannot be skipped**: the first automatic base backup only happens at 03:00 that day,
 and until then there is nothing but continuous WAL archiving — and **WAL without a base backup
 is orphaned**. PITR needs "one base backup plus the WAL replayed from it"; without the former
 there is nothing to recover. Between the install and the first automatic backup, this database
@@ -65,16 +110,12 @@ effectively has no usable backup.
 kubectl -n middleware get backup   # wait for phase=completed (about 2 minutes)
 ```
 
-`make install` = `setup` (operator) + `plugin` (backup plugin). Their order is fixed and they
-are always run together at install time; to upgrade only the plugin later, `make plugin` on its
-own still works.
-
 `make app-secret` creates the application credentials used by the CNPG bootstrap (`h3` by
 default; change `APP_USER`). Password source: **explicitly passed in > randomly generated**.
 
 ```bash
-APP_PASSWORD=xxx make app-secret   # an existing workload keeping its original password
-make app-secret                    # fresh deployment, random 24 characters
+APP_PASSWORD=xxx make install   # an existing workload keeping its original password
+make install                    # fresh deployment, random 24 characters
 ```
 
 **Do not add a "copy from some existing Secret in the cluster" branch** — when the name
@@ -85,20 +126,11 @@ Skipped if it already exists: changing this Secret after initdb does **not** cha
 password inside the database, it only makes the Secret and the database diverge and the
 application's authentication fail.
 
-This Secret's name is **deliberately the same as the RW Service name, `cnpg-rw`**: the H3
-chart's `database.fromSecret.name` is a single field that means both "where to read the
-password from" and "which host to connect to", and if the two names differ it cannot assemble
-a correct DSN. With the names matching, the H3 side only needs:
-
-```yaml
-database:
-  fromSecret:
-    name: cnpg-rw
-    passwordKey: password
-```
-
-and its chart needs no change. (The Secrets CNPG creates itself are `cnpg-{ca,replication,server}`,
-which do not take `-rw`.)
+This Secret is named `cnpg-rw`, like the direct Service, for historical reasons: older H3 charts
+took the database host from the Secret's name. Keep the name, since running releases refer to it.
+The current H3 chart reads the password from it and connects through `cnpg-pooler-rw` with its
+default values; `database.fromSecret.host` overrides the address. (The Secrets CNPG creates
+itself are `cnpg-{ca,replication,server}`, which do not take `-rw`.)
 
 ⚠️ This Secret is **only read during the first initdb**; changing it after the database is
 created does not change the password inside the database.
@@ -152,11 +184,12 @@ is managed by `cluster/podmonitor.yaml` instead.
 
 ## Connecting
 
-Three Services, chosen by purpose. **Do not connect to a Pod directly** (the primary moves):
+Four Services, chosen by purpose. **Do not connect to a Pod directly** (the primary moves):
 
 | Service | Purpose |
 |---|---|
-| `cnpg-rw.middleware.svc` | primary, read-write — this is the one workloads use |
+| `cnpg-pooler-rw.middleware.svc` | primary, read-write, through PgBouncer — **the default for applications** |
+| `cnpg-rw.middleware.svc` | primary, read-write, direct — for a workload that keeps session state (see [Connection pooler](#connection-pooler-pgbouncer)) |
 | `cnpg-ro.middleware.svc` | round-robin over read-only replicas |
 | `cnpg-r.middleware.svc`  | round-robin over any instance |
 
@@ -165,12 +198,124 @@ string:
 
 ```bash
 # The connection string looks like (the password is decided by make app-secret; see the "Install" section):
-#   postgresql://h3:<pw>@cnpg-rw.middleware.svc.cluster.local:5432/minimaxh3
+#   postgresql://h3:<pw>@cnpg-pooler-rw.middleware.svc.cluster.local:5432/minimaxh3
 #
 # ⚠️ Once bootstrap.initdb.secret is set, CNPG does **not** generate the cnpg-app Secret
 #    — it uses the cnpg-rw we gave it. Reading cnpg-app returns NotFound.
 kubectl -n middleware get secret cnpg-rw -o jsonpath='{.data.password}' | base64 -d; echo
+
+# Or the whole string at once. It prints the password: not for a shared terminal or a CI log.
+make app-uri
 ```
+
+## Connection pooler (PgBouncer)
+
+`pooler/pooler.yaml` adds a CNPG `Pooler` named `cnpg-pooler-rw`: two PgBouncer instances in
+transaction mode, always pointing at the current primary.
+
+| Service | Purpose |
+|---|---|
+| `cnpg-pooler-rw.middleware.svc` | primary through PgBouncer — for workloads that keep many idle pooled connections |
+
+**Installed by default** (by `make install`), so that every application chart can point at one
+address without each cluster having to be checked first. An idle Pooler holds zero server
+connections and costs two small pods, so installing it where nothing uses it is cheap.
+
+It earns its keep when a workload holds a client-side pool per replica (dozens of replicas x
+several idle connections each). PgBouncer folds those onto at most
+`instances x max_user_connections` (2 x 20 = 40) server connections **per user**, so
+`max_connections` does not have to follow the client count. Raising `max_connections` restarts
+PostgreSQL; adding or resizing the Pooler does not.
+
+A workload that opens one connection per operation and keeps none idle gains nothing from it,
+but loses nothing either, **as long as it keeps no session state** -- the list of what that means
+is below, and it has to be checked per workload before pointing one at the Pooler. `cnpg-rw`
+stays available for anything that does.
+
+```bash
+make pooler-dry   # server-side dry-run
+make pooler       # applies ./pooler/ only — never the Cluster CR
+```
+
+It is kept out of `cluster/` so that `make cluster` (which re-applies the Cluster CR) and
+adding the Pooler can never happen in the same step.
+
+What applying it does, measured on the test cluster:
+
+- creates a Deployment and the `cnpg-pooler-rw` Service; `cnpg-rw`/`-ro`/`-r` are untouched;
+- the operator adds an auth role and lookup function on the primary — **no restart and no
+  configuration reload** of the instances (start times and `pg_conf_load_time()` unchanged);
+- existing direct connections are not interrupted;
+- an idle Pooler holds **zero** server connections.
+
+Before moving a workload onto it, check that it does not depend on session state across
+transactions: plain `SET` (use `SET LOCAL`), session advisory locks (`pg_advisory_lock`;
+`pg_advisory_xact_lock` is fine), `LISTEN`/`NOTIFY`, temporary tables, or SQL-level
+`PREPARE`/`EXECUTE`. Protocol-level prepared statements (asyncpg, psycopg3, JDBC) work:
+`max_prepared_statements` is set for them.
+
+Placement: the pods run only on nodes that host a database instance, one per node. The
+PgBouncer image is then already cached where it lands; a cold pull through a registry mirror
+has taken over 15 minutes. Rollouts replace one pod at a time without surging
+(`maxSurge: 0`): with a surge, the extra pod would need a database node with no PgBouncer
+yet, and while a database node is down there is none — the rollout would hang. (Making the
+one-per-node rule merely "preferred" was tried instead: a rollout then put both pods on the
+same node.) Two PgBouncer pods therefore need at least two nodes running a `cnpg` instance;
+if the Cluster is scaled to one instance, or two instances end up on the same node, the
+second pod stays Pending until there are two again.
+
+Budget: the cap is `max_user_connections`, enforced per PgBouncer instance **and per user**
+(summed over every database that user reaches through the pooler) — not a global one, and
+not per database; PgBouncer has no global server-connection cap. The server connections the
+pooler may open are `instances x max_user_connections x users behind the pooler` — 40 per
+pooled user. That plus direct clients, replication, monitoring and
+`superuser_reserved_connections` must fit under `max_connections` (500, set in
+`cluster/cluster.yaml`). `max_db_connections` is deliberately not set: a per-database cap
+would let one workload's footprint grow with the number of databases it uses. For a hard
+per-role cap counted across both PgBouncer instances, PostgreSQL's
+`ALTER ROLE ... CONNECTION LIMIT n` works as a backstop — but logins over it are refused,
+not queued, so it is not the primary limit.
+
+`max_connections` was raised from the default 100 to 500. Measured: 450 open backends added
+~600 MB (~1.3 MB each; 2-3 MB each for a real application's warm backends), so 500 connections
+is up to ~1.5 GB of backend memory.
+
+Instance sizing is 2 CPU requested with an 8 CPU limit, and **16Gi of memory both requested and
+limited**, with `shared_buffers` 4GB, `effective_cache_size` 12GB, `work_mem` 8MB and
+`maintenance_work_mem` 512MB. The earlier 2 CPU / 4Gi with the stock 128 MB `shared_buffers` fit
+the connection count but cached almost nothing, and two cores would throttle once a few dozen
+pooled connections are busy. Worst case (buffers + backends + work_mem/maintenance peaks) is
+~7 GB, inside the limit.
+
+Memory requests equal the limit, as CloudNativePG advises: under node memory pressure the
+kubelet evicts by how far a pod's usage exceeds its request, and the primary is the instance
+that grows. CPU stays burstable, where the only cost is being throttled.
+
+**Check `kubectl describe nodes` before applying this to an existing cluster.** One instance per
+node has to fit 16Gi; if a node cannot, the first rolled replica stays Pending and the cluster
+runs an instance short until that is resolved. Scale the resources and `shared_buffers` (~25% of
+the memory limit) down together for a small test cluster. Changing any of these restarts
+PostgreSQL (replicas first, then a switchover of the primary; the measured 8.7 s write gap was
+for the `max_connections` change on a smaller instance, and a larger `shared_buffers` may take
+somewhat longer to come back).
+
+**Never lower `max_connections` by just applying a smaller value.** A standby will not run
+with a lower value than its primary ("recovery aborted because of insufficient parameter
+settings"), and the operator restarts the replicas first — on a test cluster the first
+replica crash-looped until the value was raised again. Clusters whose live Cluster CR
+has drifted from `cluster/cluster.yaml` should not get it through `make cluster` blindly —
+diff first (`kubectl diff -n middleware -f ./cluster/`).
+
+Authentication is looked up in the `postgres` database (`auth_dbname`, set by the operator in
+the generated `pgbouncer.ini`, not in `pooler.yaml`), so databases created
+after bootstrap work through the pooler without extra setup (verified).
+
+Requires a CNPG operator whose PgBouncer parameter allowlist includes
+`max_prepared_statements` (the version pinned in the Makefile does).
+
+The PgBouncer image is pinned by digest, so it does **not** follow operator upgrades: when
+you upgrade CNPG, bump it to the version that operator ships, and pre-pull it on the
+database nodes first.
 
 ## Backup bucket
 

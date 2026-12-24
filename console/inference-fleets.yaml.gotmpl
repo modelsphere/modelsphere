@@ -1,0 +1,36 @@
+# console-inference-fleets: Console's Model Serving pages and fleetd behind
+# them. fleetd plans and installs fleet members through swissd, then creates
+# the ModelFleet that autoconfig publishes on the Higress gateway.
+#
+# The image follows registry like every image of ours; the tag follows the
+# chart's appVersion, so an upgrade is versions.consoleInferenceFleets.
+image:
+  repository: {{ .Values.registry }}/fleetd
+
+# The console release in the same namespace. podLabels must match its pods:
+# fleetd's NetworkPolicy only lets those in.
+console:
+  namespace: {{ .Values.namespaces.console | quote }}
+  podLabels:
+    app.kubernetes.io/name: console
+    app.kubernetes.io/instance: console
+
+# swissd as the console release reaches it: same Service, same front-proxy key
+# from swissd's own auth Secret (console/overrides.yaml.gotmpl).
+swiss:
+  endpoint: http://swissd.{{ .Values.namespaces.console }}.svc.cluster.local:80/api
+  apiKeyRef: swissd-auth
+  apiKeyKey: proxyKey
+
+inferenceFleets:
+  # Where ModelFleets live: autoconfig's namespace, the one it watches.
+  namespace: {{ .Values.namespaces.llmRoute | quote }}
+  gateway:
+    namespace: {{ .Values.namespaces.higress | quote }}
+
+{{- if .Values.enabled.kubePrometheusStack }}
+
+# The 24h request trend on the overview page.
+prometheus:
+  url: http://kube-prometheus-stack-prometheus.{{ .Values.namespaces.monitoring }}.svc:9090
+{{- end }}

@@ -1,3 +1,13 @@
+# ⚠️ Every key below is "install this or UNINSTALL it", not "manage this or
+#    ignore it". helmfile removes a release whose `enabled` is false, so on a
+#    cluster that already runs some of these, a value copied from here deletes
+#    them -- `cilium: false` on a cluster whose CNI came from this repo takes
+#    the CNI away, and with it the ability to start pods.
+#
+#    Before the first apply on such a cluster: `helm ls -A`, then set each key
+#    to match what is already there. A cluster you are building from nothing can
+#    take these as they are.
+
 # Template for a cluster's environment -- the README starts every cluster
 # here, connected or not. Copy to environments/<name>.yaml, add an entry
 # pointing at it under helmfile.yaml.gotmpl's environments:, loaded alongside
@@ -64,6 +74,9 @@
 enabled:
   cilium: false               # the CNI. See above: true if this helmfile is to
                               # install it, and permanently true afterwards.
+  higress: false              # the OpenAI-compatible entry in front of openresty.
+                              # Needs registryMode: upstream (its gateway fetches
+                              # wasm plugins from the internet).
   gpuOperator: false          # drivers + the NVIDIA device plugin. Off assumes
                               # your nodes already advertise nvidia.com/gpu --
                               # without that the engine pod stays Pending.

@@ -48,7 +48,7 @@ kubectl config current-context
 ## The first run
 
 The path itself is [Part C](install.md#part-c--the-modelsphere-stack) —
-`make helm-bootstrap`, then `make helm-apply ENV=<env>` — and this
+`make helm-bootstrap ENV=<env>`, then `make helm-apply ENV=<env>` — and this
 document deliberately keeps no second copy of it. What belongs here is what
 makes run 1 different from every run after it.
 
@@ -238,6 +238,7 @@ but helmfile pulls the real thing:
 | `condition2taint`, `alert-webhook`, `llm-canary-operator` | `chartRepo` (same) | see `versions:` |
 | `console` | `chartRepo` (same) | see `versions:` |
 | `volcano` | `https://volcano-sh.github.io/helm-charts` | `1.15.1` |
+| `cnpg`, `barman-cloud` | `oci://ghcr.io/cloudnative-pg/charts/` | see `versions:` |
 
 Versions are not repeated here on purpose: they live in `versions:` in
 `environments/default.yaml`, and an environment may pin its own (a cluster file
@@ -348,18 +349,19 @@ The two ways it goes wrong look nothing alike, and neither says "storage":
 
 ## Hooks: the things charts do not own
 
-Manifests the charts do not own are wired to the release they belong to, so a
-single apply leaves the cluster complete rather than complete-except-for-a-kubectl-step.
+Eight steps are wired to the release they belong to, so a single apply leaves
+the cluster complete rather than complete-except-for-a-kubectl-step.
 
 | Hook | Release | Event | Flag |
 | --- | --- | --- | --- |
 | `kubectl apply -f observability/prom-stack/alerts/` | `kube-prometheus-stack` | postsync | `enabled.llmAlerts` |
-| `kubectl apply --server-side -k observability/prom-stack/dashboards/` | `kube-prometheus-stack` | postsync | `enabled.llmDashboards` |
-| `kubectl apply -f observability/prom-stack/alerts/video/` | `kube-prometheus-stack` | postsync | `enabled.videoObservability` (**off**) |
-| `kubectl apply --server-side --field-manager=inference-stack-k8s -k observability/prom-stack/dashboards/video/` | `kube-prometheus-stack` | postsync | `enabled.videoObservability` (**off**) |
 | create `custom-dcgm-exporter-metrics` from `nvidia/custom-metrics.csv` | `gpu-operator` | presync | `enabled.dcgmCustomMetrics` |
 | `kubectl apply -f nvidia/network-operator/nic-cluster-policy.yaml` | `network-operator` | postsync | `enabled.nicClusterPolicy` (**off**) |
 | `kubectl apply -f scheduler/volcano/pdb.yaml` | `volcano` | postsync | `enabled.volcanoPdb` |
+| `kubectl apply --server-side -k observability/prom-stack/dashboards/` | `kube-prometheus-stack` | postsync | `enabled.llmDashboards` |
+| `kubectl apply -f observability/prom-stack/alerts/video/` | `kube-prometheus-stack` | postsync | `enabled.videoObservability` (**off**) |
+| `kubectl apply --server-side --field-manager=inference-stack-k8s -k observability/prom-stack/dashboards/video/` | `kube-prometheus-stack` | postsync | `enabled.videoObservability` (**off**) |
+| `make -C middleware/cloudnative-pg init-db` (creates the database and its pooler where missing) | `barman-cloud` | postsync | `enabled.cloudnativePg` (**off**) |
 
 `videoObservability` defaults to false in `environments/default.yaml`. Nothing
 in this repo sets it to true. The two hooks install the merged H3 / Phanmovie
@@ -382,11 +384,12 @@ until someone deletes them. Which object to delete depends on whether the
 cluster wants the merged set; the steps are in
 `observability/prom-stack/dashboards/README.md`.
 
-Three more hooks are checks rather than manifests, and they fail the release
+Four more hooks are checks rather than manifests, and they fail the release
 rather than fix anything: cilium's presync `kubectl get crd
 gateways.gateway.networking.k8s.io` (only when `cilium.gatewayAPI`),
 kube-prometheus-stack's presync `kubectl get storageclass <storage.className>`
-(only when `storage.persistence`), and llm-slo's presync namespace create.
+(only when `storage.persistence`), cnpg's presync `make preflight`
+(cert-manager, PodMonitor CRD, Ceph StorageClasses), and llm-slo's presync namespace create.
 
 The DCGM one matters more than it looks: `nvidia/overrides.yaml` sets
 `dcgmExporter.config.create: false` and names a ConfigMap the chart therefore

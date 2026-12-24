@@ -234,6 +234,27 @@ recover a minute or two after the engine reaches `2/2`.
 
 Add `-H 'Authorization: Bearer <key>'` if openresty has API keys configured.
 
+## Upgrading the engine chart
+
+A `models:` entry takes its chart version from `versions:` in
+`environments/default.yaml`; installed straight from the repo above, `helm
+upgrade` takes the newest published unless `--version` pins one.
+
+**Set `hangWatcher.config.goneSec` before upgrading to sglang 1.0.1 or later if
+your release sets `hangWatcher.config.stallSec` to 1800 or more.** 1.0.1 adds
+`goneSec`, defaulted to 1800, and refuses to render when it is not above
+`stallSec` -- so a release that was tuned above that default, and that rendered
+before the key existed, now fails at upgrade time. Raise `goneSec` above your
+`stallSec`, or lower `stallSec`.
+
+`goneSec` is how long the engine's `/metrics` may refuse connections before the
+sidecar stops calling it hung and hands the decision back to the startupProbe.
+Without it a hang has one exit, a successful scrape, while `/healthz` backs the
+engine's livenessProbe -- so a model load long enough to outlast the hang
+verdict has each replacement engine killed as its port opens. A non-200 or a
+scrape timeout does not count: the engine is answering, so it is wedged rather
+than gone, and wedged is what the sidecar restarts.
+
 ## Remove a model
 
 ```bash

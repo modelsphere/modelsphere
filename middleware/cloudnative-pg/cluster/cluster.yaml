@@ -45,17 +45,14 @@ spec:
     initdb:
       database: minimaxh3
       owner: h3
-      # 不指定 secret 的话 CNPG 会自动生成 <cluster>-app,名字由它定。这里显式指定,
-      # 是为了让 Secret 名等于 RW Service 名(见下)。
+      # Without `secret`, CNPG generates one called <cluster>-app. This one is created
+      # by `make app-secret` and is not in git.
+      # ⚠️ Read only by the first initdb: changing it later does not change the
+      #    password in the database.
       #
-      # 这个 Secret 不进 git,由 `make app-secret` 从老 chart 的 Secret 复制过来。
-      # ⚠️ 只在**首次 initdb** 时生效;库已经建好之后改它不会改动库里的密码。
-      #
-      # 名字**故意等于 RW Service 名**(cnpg-rw)。H3 chart 的 database.fromSecret.name
-      # 一个字段同时当「去哪读密码」和「连哪个主机」用(见它 _helpers.tpl 的
-      # databaseUrl),两者不同名的话 values 怎么填都拼不出正确的 DSN。同名之后
-      # H3 侧只要 name=cnpg-rw / passwordKey=password,一行 chart 代码都不用改。
-      # (CNPG 自己建的是 cnpg-{ca,replication,server},不占用 -rw 这个名字。)
+      # It shares its name with the direct Service because older H3 charts took the
+      # host from the Secret's name. Current ones have database.fromSecret.host and
+      # default to cnpg-pooler-rw; the name stays because running releases refer to it.
       secret:
         name: cnpg-rw
 
@@ -72,9 +69,62 @@ spec:
     size: 10Gi
     storageClass: ceph-block
 
+  # max_connections 500 (default 100). Idle connections are cheap but not
+  # free. Measured on a test cluster: 450 open backends added ~600 MB of
+  # anonymous memory (~1.3 MB each); backends of a real application with warm
+  # catalog caches measured 2-3 MB each. So 500 is up to ~1.5 GB of backend
+  # memory, plus work_mem per sort/hash node of every active query.
+  #
+  # Sizing: the earlier 2 CPU / 4Gi with the stock 128 MB shared_buffers fit
+  # the connection count but left almost no cache, so every working set larger
+  # than 128 MB is read from the block device on each query, and two cores
+  # would throttle once a few dozen pooled connections are busy at once. Now:
+  #   shared_buffers 4GB        ~25% of the memory limit, the usual starting point
+  #   effective_cache_size 12GB planner hint only (shared_buffers + page cache), allocates nothing
+  #   work_mem 8MB              per sort/hash node; 80 busy pooled backends x a few nodes stays well under the limit
+  #   maintenance_work_mem 512MB vacuum / index builds, a few at a time
+  # Worst case 4 GB + ~1.5 GB backends + work_mem/maintenance peaks is ~7 GB,
+  # inside the 16Gi limit with room for page cache.
+  #
+  # Memory requests == limits, which is CloudNativePG's guidance: under node
+  # memory pressure the kubelet ranks pods by how far their usage exceeds their
+  # request, so an instance that had grown past a smaller request would be
+  # evicted before pods that stay inside theirs -- and the primary, holding the
+  # buffers and the backends, is the one that grows. Equal values take it out of
+  # that ranking. CPU stays burstable: being throttled only makes queries slow.
+  #
+  # 16Gi per instance, one instance per node, must fit on all three nodes.
+  # **Check `kubectl describe nodes` before applying to an existing cluster**:
+  # if a node cannot fit it, the first rolled replica stays Pending and the
+  # cluster runs an instance short until that is fixed. Scale this down for a
+  # small test cluster, and shared_buffers (~25% of the limit) with it.
+  #
+  # Changing max_connections or shared_buffers, or the resources, restarts
+  # PostgreSQL: the operator rolls replicas
+  # first, then the primary per primaryUpdateMethod below (measured: 8.7 s
+  # write gap with switchover).
+  #
+  # Do NOT lower it by just applying a smaller value. A standby refuses to run
+  # with a lower max_connections than its primary ("recovery aborted because
+  # of insufficient parameter settings"), and the operator restarts replicas
+  # first, so the first replica crash-loops (seen on a test cluster). Lower it
+  # on the primary first, or not at all.
+  #
+  # The Pooler (../pooler/pooler.yaml) budgets against this value: it may open
+  # 2 instances x max_user_connections(20) = 40 server connections per pooled
+  # user (one pooled user today). Lowering max_connections, or pooling more
+  # users, means re-checking that sum plus direct clients and replication.
+  postgresql:
+    parameters:
+      max_connections: "500"
+      shared_buffers: 4GB
+      effective_cache_size: 12GB
+      work_mem: 8MB
+      maintenance_work_mem: 512MB
+
   resources:
-    requests: {cpu: 500m, memory: 1Gi}
-    limits:   {cpu: "2",  memory: 2Gi}
+    requests: {cpu: "2", memory: 16Gi}
+    limits:   {cpu: "8", memory: 16Gi}
 
   # ── 备份:连续 WAL 归档 + 基础备份 → Ceph RGW ────────────────────────
   # Ceph 的磁盘冗余防得住掉盘掉机,防不住误删/写坏 —— 三个副本会一起把错误写下去。

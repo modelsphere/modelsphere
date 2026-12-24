@@ -110,6 +110,35 @@ environments:
        Deliberately FALSE under mirror: there the addresses stay upstream and
        the redirect happens on the node, in /etc/containerd/certs.d. */}}
 {{- $rewrite := eq $mode "rewrite" }}
+{{- /* Higress pulls its wasm plugins from inside the gateway pods (istio-agent),
+       not through containerd: neither a node mirror nor the image rewrite
+       reaches them, and one plugin URL the gateway cannot fetch stalls the
+       config of every plugin on it. Until the plugins are part of the bundle,
+       refuse rather than render an install that hangs on the node. */}}
+{{- if and .Values.enabled.higress (ne $mode "upstream") }}
+{{-   fail (printf "enabled.higress needs registryMode: upstream (this is %q): the gateway fetches its wasm plugins itself, from higress.plugins.* URLs, which neither the bundle nor a node mirror covers yet. Set enabled.higress: false in this environment." $mode) }}
+{{- end }}
+{{- /* Console's plugin charts register through Console's Plugin, ReverseProxy
+       and IAMRole CRDs, which only 0.3.0 and later have; against an older
+       Console they install, skip those objects without a word, and no page
+       appears. */}}
+{{- if and .Values.enabled.console (or .Values.enabled.consoleInferenceFleets .Values.enabled.modelStore) (semverCompare "<0.3.0-0" .Values.versions.console) }}
+{{-   fail (printf "enabled.consoleInferenceFleets / enabled.modelStore need versions.console 0.3.0 or later (this is %q): older Consoles have no plugins. Raise versions.console or switch both plugins off." .Values.versions.console) }}
+{{- end }}
+{{- if and .Values.enabled.higress (not .Values.enabled.autoconfig) }}
+{{-   fail "enabled.higress needs enabled.autoconfig: autoconfig writes key-auth's consumer list (the higress-llm chart leaves it out), and key-auth without it rejects every request on the gateway." }}
+{{- end }}
+{{- /* An older autoconfig has no APIConsumer controller and never adds the
+       list, so key-auth would stay broken, the whole gateway with it. */}}
+{{- if and .Values.enabled.higress (not (semverCompare ">=0.5.0-0" (toString .Values.versions.autoconfig))) }}
+{{-   fail (printf "enabled.higress needs autoconfig 0.5.0 or later (versions.autoconfig is %v): earlier releases do not add key-auth's consumer list, and key-auth without it rejects every request on the gateway." .Values.versions.autoconfig) }}
+{{- end }}
+{{- /* The Cluster and Pooler are raw manifests naming ghcr.io images: nothing
+       rewrites those addresses, and the bundle, built from rendered charts,
+       does not carry the images. */}}
+{{- if and .Values.enabled.cloudnativePg (ne $mode "upstream") }}
+{{-   fail (printf "enabled.cloudnativePg needs registryMode: upstream (this is %q): the PostgreSQL and PgBouncer images are neither in the offline bundle nor rewritten. Set enabled.cloudnativePg: false in this environment." $mode) }}
+{{- end }}
 {{- /* swissd deploys from catalog-mirror instead of GitHub Pages. Only with
        the console it serves. */}}
 {{- $catalogMirror := and .Values.enabled.console (dig "enabled" "catalogMirror" false .Values) }}
@@ -182,6 +211,10 @@ repositories:
 {{- if not $localCharts }}
   - name: volcano-sh
     url: https://volcano-sh.github.io/helm-charts
+{{- if .Values.enabled.higress }}
+  - name: higress
+    url: https://higress.io/helm-charts
+{{- end }}
   # kube-prometheus-stack, node-problem-detector and lws are pulled straight from
   # OCI registries (oci:// in `chart:` below) and need no entry here.
 {{- end }}
@@ -197,6 +230,7 @@ repositories:
 {{- $ngc     := ternary "modelsphere" "nvidia-ngc"   $localCharts }}
 {{- $desched := ternary "modelsphere" "descheduler"  $localCharts }}
 {{- $volcano := ternary "modelsphere" "volcano-sh"   $localCharts }}
+{{- $higress := ternary "modelsphere" "higress"      $localCharts }}
 # These three have no repo alias to swap -- they are pulled by full OCI URL --
 # so the entire `chart:` value changes rather than just its first segment.
 {{- $kps := ternary "modelsphere/kube-prometheus-stack" "oci://ghcr.io/prometheus-community/charts/kube-prometheus-stack" $localCharts }}
@@ -687,6 +721,65 @@ releases:
 {{- if $rewrite }}
       - nvidia/lws/offline-images.yaml.gotmpl
 {{- end }}
+{{- if .Values.enabled.cloudnativePg }}
+
+  # ──────────────────────────────────────────────────────────────── middleware
+  # Shared PostgreSQL. These two are left out of the state when the switch is
+  # off, NOT declared with `installed: false` like the rest: the release names
+  # are the ones middleware/cloudnative-pg/Makefile uses, and `installed: false`
+  # makes the next apply uninstall a release of that name -- the operator of a
+  # database somebody installed by hand.
+  - name: cnpg
+    namespace: {{ .Values.namespaces.cloudnativePg }}
+    chart: oci://ghcr.io/cloudnative-pg/charts/cloudnative-pg
+    version: {{ .Values.versions.cloudnativePg | quote }}
+    # The operator's webhook has to answer before the Cluster is created.
+    wait: true
+    needs:
+      - {{ .Values.namespaces.cilium }}/cilium
+{{- if .Values.enabled.kubePrometheusStack }}
+      - {{ .Values.namespaces.monitoring }}/kube-prometheus-stack
+{{- end }}
+{{- if .Values.enabled.rookCephCluster }}
+      - {{ .Values.namespaces.rook }}/rook-ceph-cluster
+{{- end }}
+    labels:
+      tier: middleware
+      part: infra
+    values:
+      - middleware/cloudnative-pg/overrides.yaml
+{{- with dig "cloudnativePg" "operatorOverrides" nil .Values }}
+      - {{ toJson . }}
+{{- end }}
+    hooks:
+      - events: ["presync"]
+        showlogs: true
+        command: "make"
+        args: ["-C", "middleware/cloudnative-pg", "preflight"]
+
+  - name: barman-cloud
+    namespace: {{ .Values.namespaces.cloudnativePg }}
+    chart: oci://ghcr.io/cloudnative-pg/charts/plugin-barman-cloud
+    version: {{ .Values.versions.barmanCloud | quote }}
+    wait: true
+    needs:
+      - {{ .Values.namespaces.cloudnativePg }}/cnpg
+    labels:
+      tier: middleware
+      part: infra
+{{- with dig "cloudnativePg" "pluginOverrides" nil .Values }}
+    values:
+      - {{ toJson . }}
+{{- end }}
+    # Creates the database when there is none and leaves an existing one alone:
+    # an apply must never be what restarts a running PostgreSQL. A postsync hook
+    # only runs when the release changed, so if this fails, run it by hand.
+    hooks:
+      - events: ["postsync"]
+        showlogs: true
+        command: "make"
+        args: ["-C", "middleware/cloudnative-pg", "init-db"]
+{{- end }}
 
   - name: openresty
     namespace: {{ .Values.namespaces.llmRoute }}
@@ -771,12 +864,28 @@ releases:
     version: {{ .Values.versions.autoconfig | quote }}
     installed: {{ .Values.enabled.autoconfig }}
 {{- if .Values.enabled.kubePrometheusStack }}
-    # Renders a ServiceMonitor; that CRD ships with kube-prometheus-stack.
-    # Losing autoconfig is not a lone missing pod: it is the controller that
-    # writes each CART's workers.yaml from its ModelRoute, so every CART then
-    # crash-loops on "Failed to read config file /workspace/configs/workers.yaml".
     needs:
+      # Renders a ServiceMonitor; that CRD ships with kube-prometheus-stack.
+      # Losing autoconfig is not a lone missing pod: it is the controller that
+      # writes each CART's workers.yaml from its ModelRoute, so every CART then
+      # crash-loops on "Failed to read config file /workspace/configs/workers.yaml".
       - {{ .Values.namespaces.monitoring }}/kube-prometheus-stack
+{{- end }}
+    # Deliberately not after higress: a higress release that fails (its chart
+    # repository unreachable, a CRD clash) would then hold back autoconfig and
+    # with it every CART. autoconfig started before the WasmPlugin CRD exists
+    # finds key-auth on its next periodic pass; higress-llm needs autoconfig.
+{{- if semverCompare ">=0.5.2-0" .Values.versions.autoconfig }}
+    hooks:
+      # helm leaves crds/ alone on upgrade. 0.5.2's controllers need
+      # APIConsumer.spec.models, so an existing cluster must have applied the
+      # new CRDs by hand first; a first install is let through.
+      - events: ["presync"]
+        showlogs: true
+        command: "sh"
+        args:
+          - llmgateway/autoconfig-crds-check.sh
+          - {{ .Values.namespaces.llmRoute | quote }}
 {{- end }}
     labels:
       tier: llmgate
@@ -800,6 +909,72 @@ releases:
         metrics:
           serviceMonitor:
             enabled: {{ if kindIs "bool" (dig "serviceMonitor" "" .Values.autoconfig) }}{{ dig "serviceMonitor" false .Values.autoconfig }}{{ else }}{{ .Values.enabled.kubePrometheusStack }}{{ end }}
+
+  # Higress in front of openresty: the OpenAI-compatible entry that picks a
+  # model's route from the request body, authenticates the caller and counts
+  # tokens. Two releases: the gateway itself, and our gateway-wide plugins, which
+  # need the gateway's CRDs (WasmPlugin, EnvoyFilter) first. Per-model routes
+  # come from ModelFleet objects via autoconfig.
+  - name: higress
+    namespace: {{ .Values.namespaces.higress }}
+    chart: {{ template "chartref" (dict "local" $local "name" "higress-core" "ver" .Values.versions.higress "fallback" (printf "%s/higress-core" $higress)) }}
+    version: {{ .Values.versions.higress | quote }}
+    installed: {{ .Values.enabled.higress }}
+    labels:
+      tier: llmgate
+      part: product
+    values:
+      - llmgateway/higress.yaml.gotmpl
+{{- with dig "higress" "coreOverrides" nil .Values }}
+      - {{ toJson . }}
+{{- end }}
+{{- if .Values.enabled.higress }}
+    # Only when installed: the patch fails without the deployment, and this
+    # keeps it out of any event helmfile fires for a release it deletes.
+    hooks:
+      # The chart merges the live higress-config over its values, live first,
+      # so a changed idleTimeoutSeconds would never land; the script deletes
+      # the ConfigMap when its value differs and the upgrade writes it again.
+      - events: ["presync"]
+        showlogs: true
+        command: "sh"
+        args:
+          - llmgateway/higress-idle-timeout.sh
+          - {{ .Values.namespaces.higress | quote }}
+          - {{ int64 .Values.higress.gateway.idleTimeoutSeconds | quote }}
+      # The chart has no value for the gateway's terminationGracePeriodSeconds,
+      # and the default 30s ends every stream still open when a pod is replaced
+      # (EXIT_ON_ZERO_ACTIVE_CONNECTIONS only waits within that bound). The
+      # chart never renders the field, so a later upgrade leaves it alone.
+      - events: ["postsync"]
+        showlogs: true
+        command: "kubectl"
+        args:
+          - "-n"
+          - "{{ .Values.namespaces.higress }}"
+          - "patch"
+          - "deployment"
+          - "higress-gateway"
+          - "--type=merge"
+          - "-p"
+          - '{"spec":{"template":{"spec":{"terminationGracePeriodSeconds":{{ int64 .Values.higress.gateway.terminationGracePeriodSeconds }}}}}}'
+{{- end }}
+
+  - name: higress-llm
+    namespace: {{ .Values.namespaces.higress }}
+    chart: {{ template "chartref" (dict "local" $local "name" "higress-llm" "ver" .Values.versions.higressLlm "fallback" "modelsphere/higress-llm") }}
+    version: {{ .Values.versions.higressLlm | quote }}
+    installed: {{ .Values.enabled.higress }}
+    needs:
+      - {{ .Values.namespaces.higress }}/higress
+      # autoconfig adds key-auth's consumer list; until it runs, key-auth
+      # rejects every request on the gateway.
+      - {{ .Values.namespaces.llmRoute }}/autoconfig
+    labels:
+      tier: llmgate
+      part: product
+    values:
+      - llmgateway/higress-llm.yaml.gotmpl
 
   # ────────────────────────────────────────────────────────────────── operators
   - name: llm-slo
@@ -907,7 +1082,37 @@ releases:
        pins for CART's ha and reload are an old autoconfig build, linux/amd64
        only, and belong at the autoconfig version the cluster runs anyway; under
        mirror `registry` is the public prefix, so these are public addresses. */}}
-{{- $swissProfile := list
+{{- /* The route block of the site profile, when this site has an entrypoint.
+       Publishing a route is what openresty is here for, so a site that installs it
+       starts with routing on rather than waiting for someone to find these keys.
+       The names are the chart's: fullnameOverride openresty, whose route ConfigMap
+       is openresty-conf, on the chart's one port.
+
+       Built here rather than inline below because that is one template action
+       spanning the whole profile, and an action cannot hold an if.
+
+       No auth by default. openresty authenticates only when it is given keys
+       (secret.create or existingSecret; with neither, the chart's default, it does
+       not authenticate), and even then its key file is `<key>:<owner>` per line
+       while swissd sends the secret value verbatim -- so one Secret cannot serve
+       both. A site with keys on points llmGateway.routeAuth at a bare-key Secret. */}}
+{{- $routeBlock := "" }}
+{{- if .Values.enabled.openresty }}
+{{-   $route := list
+        "route:"
+        "  enabled: true"
+        (printf "  nginxConfigMap: %s/openresty-conf" .Values.namespaces.llmRoute)
+        (printf "  nginxService: %s/openresty" .Values.namespaces.llmRoute)
+        "  nginxPort: 8080" }}
+{{-   with dig "llmGateway" "routeAuth" nil .Values }}
+{{-     $route = concat $route (list
+          "  auth:"
+          (printf "    secretRef: %s" (required "llmGateway.routeAuth.secretRef is required when routeAuth is set" .secretRef | quote))
+          (printf "    secretKey: %s" (.secretKey | default "apiKey" | quote))) }}
+{{-   end }}
+{{-   $routeBlock = printf "\n%s" (join "\n" $route) }}
+{{- end }}
+{{- $swissProfile := printf "%s%s" (list
       (printf "name: %s" (dig "swiss" "siteName" "this-cluster" .Values | quote))
       (printf "namespace: %s" (dig "swiss" "modelNamespace" "llm-demo" .Values | quote))
       "catalogs:"
@@ -919,7 +1124,7 @@ releases:
       "registry:"
       (printf "  mirror: %s" (ternary (.Values.registry | quote) "\"\"" $rewrite))
       "model:"
-      (printf "  pathTemplate: %s" (dig "swiss" "modelPathTemplate" "/mnt/disk0/models/{{name}}" .Values | quote))
+      (printf "  pathTemplate: %s" (required "swiss.modelPathTemplate is required" (dig "swiss" "modelPathTemplate" "" .Values) | quote))
       "extra:"
       "  hangWatcher:"
       "    image:"
@@ -954,7 +1159,7 @@ releases:
       "    - vendor: amd"
       "      resource: amd.com/gpu"
       "      labelKey: amd.com/gpu.device-id"
-    | join "\n" }}
+    | join "\n") $routeBlock }}
   - name: swissd
     namespace: {{ .Values.namespaces.console }}
     chart: {{ template "chartref" (dict "local" $local "name" "swiss" "ver" .Values.versions.swiss "fallback" "modelsphere/swiss") }}
@@ -1027,11 +1232,57 @@ releases:
     installed: {{ .Values.enabled.console }}
     needs:
       - {{ .Values.namespaces.console }}/swissd
+{{- if semverCompare ">=0.3.0-0" .Values.versions.console }}
+    hooks:
+      # helm leaves crds/ alone on upgrade, and 0.3.x adds ReverseProxy,
+      # Plugin and RoleTemplate. A first install is let through.
+      - events: ["presync"]
+        showlogs: true
+        command: "sh"
+        args:
+          - console/console-crds-check.sh
+          - {{ .Values.namespaces.console | quote }}
+{{- end }}
     labels:
       tier: portal
       part: product
     values:
       - console/overrides.yaml.gotmpl
+{{- if $rewrite }}
+      - console/console-offline-images.yaml.gotmpl
+{{- end }}
+
+  # Console's plugins, each a chart that registers itself with Console (Plugin,
+  # ReverseProxy and IAMRole objects, rendered only once Console's CRDs exist --
+  # hence the needs on console). Versions move with versions.console.
+  - name: inference-fleets
+    namespace: {{ .Values.namespaces.console }}
+    chart: {{ template "chartref" (dict "local" $local "name" "console-inference-fleets" "ver" .Values.versions.consoleInferenceFleets "fallback" "modelsphere/console-inference-fleets") }}
+    version: {{ .Values.versions.consoleInferenceFleets | quote }}
+    installed: {{ and .Values.enabled.console .Values.enabled.consoleInferenceFleets .Values.enabled.autoconfig .Values.enabled.higress }}
+    needs:
+      - {{ .Values.namespaces.console }}/console
+      # ModelFleet's CRD, and the controller that publishes what fleetd creates.
+      - {{ .Values.namespaces.llmRoute }}/autoconfig
+      - {{ .Values.namespaces.higress }}/higress-llm
+    labels:
+      tier: portal
+      part: product
+    values:
+      - console/inference-fleets.yaml.gotmpl
+
+  - name: model-store
+    namespace: {{ .Values.namespaces.console }}
+    chart: {{ template "chartref" (dict "local" $local "name" "model-store" "ver" .Values.versions.modelStore "fallback" "modelsphere/model-store") }}
+    version: {{ .Values.versions.modelStore | quote }}
+    installed: {{ and .Values.enabled.console .Values.enabled.modelStore }}
+    needs:
+      - {{ .Values.namespaces.console }}/console
+    labels:
+      tier: portal
+      part: product
+    values:
+      - console/model-store.yaml.gotmpl
 
   # ─────────────────────────────────────────────────────────────── gang scheduling
   # Volcano schedules an LWS leader+worker group as a unit, so a group either
