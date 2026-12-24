@@ -684,6 +684,27 @@ name: ""
 llmCanaryOperator:
   image: {}
 
+# Mooncake L3 (KV-cache offload store) scrape targets. Mooncake runs outside the
+# cluster, so there is nothing to discover: each cluster lists its own addresses,
+# which is also why they are not in this repo. Empty renders no scrape config at
+# all. The alerts in observability/prom-stack/alerts/mooncake-l3.yaml read exactly
+# these two job names.
+#
+#   masterTargets: ["10.0.0.1:9003", "10.0.0.2:9003"]  # EVERY master, primary and standby
+#   etcdTargets:   ["10.0.0.1:2381", "10.0.0.2:2381"]  # the members backing election
+#
+# `host:port`, no scheme -- a scheme renders valid YAML and an invalid target.
+# Both jobs scrape plain HTTP. The client port (2379) works only where it serves
+# metrics without TLS; prefer etcd's --listen-metrics-urls port, because
+# client-cert TLS makes the target unreachable and MooncakeEtcdNoQuorum
+# (critical) then fires on a healthy cluster.
+# Replacing a hand-applied ScrapeConfig: delete it, then check
+# count(up{job="mooncake-master"}) -- while both exist the same targets are scraped
+# twice under one job name and nothing alerts on it.
+mooncake:
+  masterTargets: []
+  etcdTargets: []
+
 # alert-webhook's notification targets, as a map (WEBHOOK_URL,
 # WEBHOOK_URL_BUSINESS, ...). Empty = alert-webhook refuses to render; set it
 # per environment or switch enabled.alertWebhook off.
