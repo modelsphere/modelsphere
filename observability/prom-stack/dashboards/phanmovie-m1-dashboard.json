@@ -1524,7 +1524,7 @@
     },
     {
       "type": "row",
-      "id": 22,
+      "id": 23,
       "title": "补充:错误与警告明细",
       "collapsed": true,
       "gridPos": {
@@ -1634,6 +1634,127 @@
                     "value": {
                       "mode": "fixed",
                       "fixedColor": "yellow"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "type": "timeseries",
+          "id": 22,
+          "title": "模型调用错误 / 回退(增强链路)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "实线 = 增强(enhance)阶段每 10 分钟事件数。橙色:模型请求失败的尝试次数(一次任务可多次重试,E2011 是当前主力码),不是任务数;不含 NSFW(W1001 已计入 warning)。绿/黄/红:从主模型切换到备用模型(to_model)的次数按结果拆分,succeeded 量大属正常自愈;failed 表示连备用模型也未能产出可用结果,需优先排查。细分 code 或 from/to 模型时用 Explore。同池 API 副本先 max 去重。",
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 42
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (namespace,pool,model) (rate(max by (namespace,job,pool,model,code) (phanmovie_enhancer_attempt_errors_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600",
+              "legendFormat": "{{pool}} {{model}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "sum by (namespace,pool,result) (rate(max by (namespace,job,pool,from_model,to_model,result) (phanmovie_enhancer_fallback_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600",
+              "legendFormat": "fallback→{{pool}} {{to_model}} {{result}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "min": 0
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "^fallback→.* failed$"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "red"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "^fallback→.* succeeded$"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "green"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "^fallback→.* warning$"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "yellow"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "^(?!fallback→).*"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "orange"
                     }
                   }
                 ]

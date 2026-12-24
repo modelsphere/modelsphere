@@ -1979,7 +1979,32 @@ def phanmovie_error_panels():
        desc="增强模型判定的 NSFW 终态拒绝(code=W1001),任务计入 warning 而非 failed。"
             "按池 × 模型区分,能看出是哪个增强模型在拦;当前生产主力拦截来自 kimi-k3.1-pro。"
             "同池 API 副本先 max 去重,与警告数 Stat 口径一致。")
-    _y[0] += 8
+    _y[0] += 8   # 上排(终态错误+NSFW 并排)结束,下面换行
+    # 增强(enhance)链路的调用失败与回退:同一持久 Counter 家族,每点约 10 分钟增量。
+    # fallback 的 result=succeeded 量大但健康(绿色低调);failed 表示连备用模型都救不
+    # 回来,用红色醒目;warning 用黄色。错误线只按 (pool,model) 聚合(用户拍板),细看
+    # code 用上面的「终态错误(按 code)」。图例前缀 fallback→ 确保颜色正则只命中 B 组。
+    ts("模型调用错误 / 回退(增强链路)",
+       [('sum by (namespace,pool,model) (rate(max by (namespace,job,pool,model,code) '
+         '(phanmovie_enhancer_attempt_errors_total{%s})[$__rate_interval:])) * 600' % PHANMOVIE_NS,
+         "{{pool}} {{model}}"),
+        ('sum by (namespace,pool,result) (rate(max by (namespace,job,pool,from_model,to_model,result) '
+         '(phanmovie_enhancer_fallback_total{%s})[$__rate_interval:])) * 600' % PHANMOVIE_NS,
+         "fallback→{{pool}} {{to_model}} {{result}}")],
+       w=24, x=0, minv=0,
+       overrides=[{"matcher": {"id": "byRegexp", "options": "^fallback→.* failed$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]},
+                  {"matcher": {"id": "byRegexp", "options": "^fallback→.* succeeded$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
+                  {"matcher": {"id": "byRegexp", "options": "^fallback→.* warning$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "yellow"}}]},
+                  {"matcher": {"id": "byRegexp", "options": "^(?!fallback→).*"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]}],
+       desc="实线 = 增强(enhance)阶段每 10 分钟事件数。橙色:模型请求失败的尝试次数(一次任务可多次重试,"
+            "E2011 是当前主力码),不是任务数;不含 NSFW(W1001 已计入 warning)。绿/黄/红:从主模型切换到"
+            "备用模型(to_model)的次数按结果拆分,succeeded 量大属正常自愈;failed 表示连备用模型也未能"
+            "产出可用结果,需优先排查。细分 code 或 from/to 模型时用 Explore。同池 API 副本先 max 去重。")
+    _y[0] += 8   # 下排 调用错误/回退全宽 结束,共两行
 
 
 def build_phanmovie_m1():

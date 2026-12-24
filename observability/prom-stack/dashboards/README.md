@@ -162,9 +162,13 @@ Also:
   The table's `错误24h`/`警告24h` use `phanmovie_pool_completed_24h`:
   a fixed rolling 24h gauge by `finished_at`, independent of the selected range;
   warnings are not counted as errors. A collapsed `补充:错误与警告明细` row adds
-  per-code terminal errors (`phanmovie_task_errors_total`, stage/model folded)
-  and per-model NSFW rejections (`phanmovie_nsfw_rejections_total{code="W1001"}`)
-  from the 0.1.1 persistent Counters; empty charts are normal when nothing fires.
+  per-code terminal errors (`phanmovie_task_errors_total`, stage/model folded),
+  per-model NSFW rejections (`phanmovie_nsfw_rejections_total{code="W1001"}`)
+  and an enhancer-link panel pairing attempt errors by pool+model
+  (`phanmovie_enhancer_attempt_errors_total`) with fallback outcomes whose
+  failed line is red (`phanmovie_enhancer_fallback_total`, legend includes the
+  pool name), all from the 0.1.1 persistent Counters; empty charts are normal
+  when nothing fires.
   Cumulative counters start at DB migration; 24h history is backfilled only from
   terminal records still retained at that migration. Router cells stay blank
   because it exposes no per-pool application metrics.
