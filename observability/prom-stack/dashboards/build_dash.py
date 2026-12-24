@@ -2155,13 +2155,20 @@ def mc_capacity_row():
          "DRAM 剩余"),
         ('%s - %s' % (mc_gauge("master_total_file_capacity_bytes"),
                       mc_gauge("master_allocated_file_size_bytes")), "disk 剩余"),
-        ('%s - %s' % (mc_gauge("master_total_nof_capacity_bytes"),
-                      mc_gauge("master_nof_allocated_bytes")), "NoF 剩余"),
+        # `or vector(0)` only here: a cluster that never enabled NoF has no such
+        # metric at all, and a bare subtraction would then yield no data instead of
+        # the flat 0 this panel's description promises (measured both ways).  DRAM
+        # and disk stay unguarded on purpose -- those going blank means no master is
+        # serving, which should read as a gap, not as zero.
+        ('(%s or vector(0)) - (%s or vector(0))' % (mc_gauge("master_total_nof_capacity_bytes"),
+                                                    mc_gauge("master_nof_allocated_bytes")),
+         "NoF 剩余"),
     ], unit="bytes", w=8, x=0, minv=0,
        desc="三层池子各自的剩余字节。**缓存池跑到接近满是设计内的行为**(满了就驱逐),所以这里没有"
             "「红线」阈值 —— 真正该关心的是①剩余量【突然】掉一截(段掉线,见告警 `MooncakeCapacityDrop`,"
             "判据是 1h 内缩水 >10%)、②满了之后开始拒写(见「空间不足拒写」面板)。"
-            "未启用 NoF 的集群这条恒为 0,属正常。")
+            "未启用 NoF 的集群这条**恒为 0**(该集群上这两个指标根本不存在,"
+            "所以查询两侧各补了 `or vector(0)`,否则会是「无数据」而不是 0),属正常。")
     ts("池占用率", [
         ('%s / %s' % (mc_gauge("master_allocated_bytes"), mc_gauge("master_total_capacity_bytes")), "DRAM"),
         ('%s / %s' % (mc_gauge("master_allocated_file_size_bytes"),
@@ -2279,7 +2286,13 @@ def mc_error_row():
        w=8, x=8, minv=0,
        desc="失败率在低流量时会被放大(一条失败 / 两条请求 = 50%),所以配一张绝对量。"
             "「对象已存在」是幂等重写,**不是错误**,放在这里只是因为它常被误读成失败。" + RATE_NOTE)
-    statetimeline("当前 L3 告警", 'ALERTS{alertname=~"Mooncake.*", alertstate="firing"}',
+    mc_alerts = ('ALERTS{alertname=~"Mooncake.*", alertstate="firing", pool!=""} or '
+                 'label_replace(ALERTS{alertname=~"Mooncake.*", alertstate="firing", pool=""},'
+                 ' "pool", "-", "", "")')
+    # Only MooncakeCapacityDrop carries `pool` (it label_replaces DRAM/disk onto it);
+    # the other rules have no such label, so the placeholder keeps the legend from
+    # depending on how Grafana renders an unresolved {{pool}}.
+    statetimeline("当前 L3 告警", mc_alerts,
                   "{{alertname}} {{pool}}", w=8, x=16,
                   mappings=[{"type": "value", "options": {"1": {"text": "firing", "color": "red", "index": 0}}}],
                   thresholds={"steps": [{"color": "green", "value": None}, {"color": "red", "value": 1}]},
