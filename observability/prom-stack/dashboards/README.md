@@ -153,13 +153,22 @@ Also:
   in a collapsed row because they are retention-window gauges. The central
   `完成量(每 10 分钟)+ 历史累计` chart uses the persistent per-pool finished
   and submitted Counters: rate lines use the left axis, cumulative lines the
-  right. Submitted rate/cumulative lines are blue/purple, distinct from green
-  successes and red failures. Their history starts at DB migration. The
+  right. Submitted rate/cumulative lines are blue/purple, successes green,
+  failures red, warnings (terminal status `warning`, mostly NSFW W1001
+  rejections) yellow. Their history starts at DB migration. The
   `任务量(随所选时间范围)` row has per-pool Instant Stat panels for submitted,
-  succeeded and failed jobs, using
+  succeeded, warning and failed jobs, using
   `phanmovie_pool_jobs_{submitted,finished}_total` at both ends of `$__range`.
-  The table's `错误24h` uses `phanmovie_pool_completed_24h{status="failed"}`:
-  a fixed rolling 24h gauge by `finished_at`, independent of the selected range.
+  The table's `错误24h`/`警告24h` use `phanmovie_pool_completed_24h`:
+  a fixed rolling 24h gauge by `finished_at`, independent of the selected range;
+  warnings are not counted as errors. A collapsed `补充:错误与警告明细` row adds
+  per-code terminal errors (`phanmovie_task_errors_total`, stage/model folded),
+  per-model NSFW rejections (`phanmovie_nsfw_rejections_total{code="W1001"}`)
+  and an enhancer-link panel pairing attempt errors by pool+model
+  (`phanmovie_enhancer_attempt_errors_total`) with fallback outcomes whose
+  failed line is red (`phanmovie_enhancer_fallback_total`, legend includes the
+  pool name), all from the 0.1.1 persistent Counters; empty charts are normal
+  when nothing fires.
   Cumulative counters start at DB migration; 24h history is backfilled only from
   terminal records still retained at that migration. Router cells stay blank
   because it exposes no per-pool application metrics.

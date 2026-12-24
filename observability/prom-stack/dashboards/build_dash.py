@@ -1807,7 +1807,7 @@ def phanmovie_counter_delta(metric, status=None):
     return '(%s)\n  - (%s)' % (current, initial)
 
 
-def phanmovie_stat(title, metric, status, color, x, desc):
+def phanmovie_stat(title, metric, status, color, x, desc, w=8):
     """Instant Stat:区间末尾值 - 区间末尾前 $__range 的值。"""
     detail = ("取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。"
               "区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,"
@@ -1815,7 +1815,7 @@ def phanmovie_stat(title, metric, status, color, x, desc):
     panels.append({
         "type": "stat", "id": nid(), "title": title, "datasource": DS,
         "description": detail,
-        "gridPos": {"h": 4, "w": 8, "x": x, "y": _y[0]},
+        "gridPos": {"h": 4, "w": w, "x": x, "y": _y[0]},
         "targets": [{"refId": "A", "expr": phanmovie_counter_delta(metric, status),
                      "legendFormat": "{{pool}} / {{status}}" if status else "{{pool}}",
                      "datasource": DS, "instant": True}],
@@ -1863,6 +1863,8 @@ def phanmovie_status_table():
         # 直接读取各池滚动 24h Gauge(按 finished_at),不是 Counter 差值。
         # 新指标有 pool 标签,通过 job → Deployment 对齐 msr/ti2vid;router 无此指标。
         (pool_metric('phanmovie_pool_completed_24h', ',status="failed"'), "错误24h"),
+        # 警告24h:同为滚动 24h Gauge(warning 终态,主要是 NSFW W1001 拒绝)。
+        (pool_metric('phanmovie_pool_completed_24h', ',status="warning"'), "警告24h"),
         ('round(sum by (namespace,deployment) (increase(label_replace('
          'kube_pod_container_status_restarts_total{%s,pod=~".*phanmovie-m1-.*-%s"},'
          ' "deployment", "$1", "pod", "^(.*)-%s$")[24h:1h]))) or %s'
@@ -1872,12 +1874,12 @@ def phanmovie_status_table():
            "format": "table", "instant": True} for i, (e, l) in enumerate(qs)]
     ref = {lbl: "Value #" + chr(65 + i) for i, (_, lbl) in enumerate(qs)}
     rename = dict({v: k for k, v in ref.items()}, deployment="工作负载")
-    cols = ["状态", "就绪", "期望", "正在执行", "积压", "错误24h", "重启24h"]
+    cols = ["状态", "就绪", "期望", "正在执行", "积压", "警告24h", "错误24h", "重启24h"]
     order = {"deployment": 0}
     order.update({ref[c]: i + 1 for i, c in enumerate(cols)})
     ov = [{"matcher": {"id": "byName", "options": n}, "properties": [{"id": "custom.width", "value": w}]}
           for n, w in [("工作负载", 330), ("状态", 90), ("就绪", 70), ("期望", 70),
-                       ("正在执行", 90), ("积压", 80), ("错误24h", 90), ("重启24h", 90)]]
+                       ("正在执行", 90), ("积压", 80), ("警告24h", 90), ("错误24h", 90), ("重启24h", 90)]]
     ov += [
         {"matcher": {"id": "byName", "options": "状态"}, "properties": [
             {"id": "custom.cellOptions", "value": {"type": "color-background"}},
@@ -1892,6 +1894,11 @@ def phanmovie_status_table():
             {"id": "thresholds", "value": {"mode": "absolute", "steps": [
                 {"color": "green", "value": None}, {"color": "orange", "value": 5},
                 {"color": "red", "value": 20}]}}]},
+        {"matcher": {"id": "byName", "options": "警告24h"}, "properties": [
+            {"id": "custom.cellOptions", "value": {"type": "color-background"}},
+            {"id": "thresholds", "value": {"mode": "absolute", "steps": [
+                {"color": "green", "value": None}, {"color": "orange", "value": 10},
+                {"color": "red", "value": 30}]}}]},
         {"matcher": {"id": "byName", "options": "错误24h"}, "properties": [
             {"id": "custom.cellOptions", "value": {"type": "color-background"}},
             {"id": "thresholds", "value": {"mode": "absolute", "steps": [
@@ -1907,6 +1914,7 @@ def phanmovie_status_table():
                    "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;"
                                   "正在执行=execute,积压=ready(仅等待 Executor 的任务,不含执行中;与 H3 的 queued+running 口径不同),"
                                   "均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。"
+                                  "警告24h=warning 终态(主要是 NSFW W1001 拒绝),不计入错误24h;"
                                   "错误24h=按 finished_at 统计的各池滚动最近 24h 失败数(含预处理失败),固定窗口,"
                                   "不随 Grafana 时间范围变化;首次升级仅从仍保留的任务补入最近一天终态记录。"
                                   "router 没有池级业务指标,业务列空白属正常;采集缺失时也不伪装成 0。"
@@ -1925,7 +1933,7 @@ def phanmovie_supplemental_panels():
     """保留原全局视图,但与 H3 不同口径的内容不混入主监控区。"""
     ts("全局活跃任务(按阶段)",
        [(phanmovie_phase(p), "{{namespace}} {{phase}}") for p in ("prepare", "ready", "execute")],
-       w=12, stacking=True, minv=0,
+       w=12, minv=0,
        desc="共享 PostgreSQL 中 prepare/ready/execute 的当前任务数,覆盖所有池和 recipe;"
             "同一批全局值由各 API 副本重复上报,因此按 phase 取 max,禁止按 Pod/Job 求和。"
             "某阶段没有任务时应用不输出该 series,这里借恒存在的 retained_failures 补 0;"
@@ -1946,6 +1954,59 @@ def phanmovie_supplemental_panels():
     _y[0] += 8
 
 
+def phanmovie_error_panels():
+    """错误与警告明细:0.1.1 新增的持久 Counter,按 code/模型聚合。
+
+    这些 Counter 由数据库持久化,零值序列常驻上报,可用 rate/increase;
+    当前多数序列为 0,空图属正常,不做补 0 伪装。
+    """
+    ts("终态错误(按 code)",
+       [('sum by (namespace,pool,code) (rate(max by (namespace,job,pool,stage,model,code) '
+         '(phanmovie_task_errors_total{%s})[$__rate_interval:])) * 600' % PHANMOVIE_NS,
+         "{{namespace}} {{pool}} {{code}}")],
+       w=12, minv=0,
+       desc="任务终态错误(不含 NSFW,后者计入 warning),按错误码聚合;stage(database/enhancer/"
+            "executor/gpu)和 model 维度已折叠,需要时用 Explore 按 stage/model 展开。"
+            "E9999 为兑底错误码。每点约表示 10 分钟新增错误数;无错误时各序列为 0 或无数据,属正常。"
+            "同池 API 副本先 max 去重。")
+    ts("NSFW 拒绝(按模型)",
+       [('sum by (namespace,pool,model) (rate(max by (namespace,job,pool,model,code) '
+         '(phanmovie_nsfw_rejections_total{%s,code="W1001"})[$__rate_interval:])) * 600' % PHANMOVIE_NS,
+         "{{namespace}} {{pool}} {{model}}")],
+       w=12, x=12, minv=0,
+       overrides=[{"matcher": {"id": "byRegexp", "options": ".* kimi-k3.1-pro$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "yellow"}}]}],
+       desc="增强模型判定的 NSFW 终态拒绝(code=W1001),任务计入 warning 而非 failed。"
+            "按池 × 模型区分,能看出是哪个增强模型在拦;当前生产主力拦截来自 kimi-k3.1-pro。"
+            "同池 API 副本先 max 去重,与警告数 Stat 口径一致。")
+    _y[0] += 8   # 上排(终态错误+NSFW 并排)结束,下面换行
+    # 增强(enhance)链路的调用失败与回退:同一持久 Counter 家族,每点约 10 分钟增量。
+    # fallback 的 result=succeeded 量大但健康(绿色低调);failed 表示连备用模型都救不
+    # 回来,用红色醒目;warning 用黄色。错误线只按 (pool,model) 聚合(用户拍板),细看
+    # code 用上面的「终态错误(按 code)」。图例前缀 fallback→ 确保颜色正则只命中 B 组。
+    ts("模型调用错误 / 回退(增强链路)",
+       [('sum by (namespace,pool,model) (rate(max by (namespace,job,pool,model,code) '
+         '(phanmovie_enhancer_attempt_errors_total{%s})[$__rate_interval:])) * 600' % PHANMOVIE_NS,
+         "{{pool}} {{model}}"),
+        ('sum by (namespace,pool,result) (rate(max by (namespace,job,pool,from_model,to_model,result) '
+         '(phanmovie_enhancer_fallback_total{%s})[$__rate_interval:])) * 600' % PHANMOVIE_NS,
+         "fallback→{{pool}} {{to_model}} {{result}}")],
+       w=24, x=0, minv=0,
+       overrides=[{"matcher": {"id": "byRegexp", "options": "^fallback→.* failed$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]},
+                  {"matcher": {"id": "byRegexp", "options": "^fallback→.* succeeded$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
+                  {"matcher": {"id": "byRegexp", "options": "^fallback→.* warning$"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "yellow"}}]},
+                  {"matcher": {"id": "byRegexp", "options": "^(?!fallback→).*"},
+                   "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "orange"}}]}],
+       desc="实线 = 增强(enhance)阶段每 10 分钟事件数。橙色:模型请求失败的尝试次数(一次任务可多次重试,"
+            "E2011 是当前主力码),不是任务数;不含 NSFW(W1001 已计入 warning)。绿/黄/红:从主模型切换到"
+            "备用模型(to_model)的次数按结果拆分,succeeded 量大属正常自愈;failed 表示连备用模型也未能"
+            "产出可用结果,需优先排查。细分 code 或 from/to 模型时用 Explore。同池 API 副本先 max 去重。")
+    _y[0] += 8   # 下排 调用错误/回退全宽 结束,共两行
+
+
 def build_phanmovie_m1():
     reset()
 
@@ -1954,11 +2015,13 @@ def build_phanmovie_m1():
 
     row("任务量(随所选时间范围)")
     phanmovie_stat("提交数", "phanmovie_pool_jobs_submitted_total", None, "blue", 0,
-                   "按 workflow_name 分池,只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。")
-    phanmovie_stat("成功数", "phanmovie_pool_jobs_finished_total", "succeeded", "green", 8,
-                   "按池统计已完成、指标标记 status=succeeded 的任务;较早提交的任务在当前区间完成也计入。")
-    phanmovie_stat("失败数", "phanmovie_pool_jobs_finished_total", "failed", "red", 16,
-                   "按池统计进入 failed 终态的任务,包含预处理失败;分池累计值跨 recipe 合并。")
+                   "按 workflow_name 分池,只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。", w=6)
+    phanmovie_stat("成功数", "phanmovie_pool_jobs_finished_total", "succeeded", "green", 6,
+                   "按池统计已完成、指标标记 status=succeeded 的任务;较早提交的任务在当前区间完成也计入。", w=6)
+    phanmovie_stat("警告数", "phanmovie_pool_jobs_finished_total", "warning", "yellow", 12,
+                   "按池统计进入 warning 终态的任务(主要是 NSFW W1001 拒绝);不计入失败数。", w=6)
+    phanmovie_stat("失败数", "phanmovie_pool_jobs_finished_total", "failed", "red", 18,
+                   "按池统计进入 failed 终态的任务,包含预处理失败;分池累计值跨 recipe 合并。", w=6)
     _y[0] += 4
 
     row("积压与吞吐")
@@ -1967,9 +2030,9 @@ def build_phanmovie_m1():
          "{{namespace}} {{pool}} ready"),
         ('max by (namespace,service,pool) (phanmovie_pool_executing_jobs{%s})' % PHANMOVIE_NS,
          "{{namespace}} {{pool}} execute")],
-       w=8, stacking=True, minv=0,
+       w=8, minv=0,
        desc="与 H3 的 queued/running 对齐:ready 表示等待 Executor,execute 表示正在执行,"
-            "堆叠顶端是该 recipe 的总积压(ready+execute)。同 pool + Service 的 API 副本先取 max 去重。"
+            "四条线独立显示各自真实值(不堆叠,避免顶端叠加成假总量)。同 pool + Service 的 API 副本先取 max 去重。"
             "这里只统计当前 recipe;改变权重或 RECIPE_REVISION 后,新旧 recipe 的队列互不可见。")
     # phanmovie_pool_jobs_finished_total 是数据库持久 Counter:同池 API 副本先 max 去重,
     # 再 rate;Pool 内跨 recipe 合并。左轴为每 10 分钟完成数,右轴为分池历史累计。
@@ -1998,8 +2061,10 @@ def build_phanmovie_m1():
                    "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": c}}]}
                   for p, c in [(".* succeeded$", "green"), (".* succeeded 累计$", "semi-dark-green"),
                                (".* failed$", "red"), (".* failed 累计$", "orange"),
+                               (".* warning$", "yellow"), (".* warning 累计$", "dark-yellow"),
                                (".* submitted$", "#5794F2"), (".* submitted 累计$", "#705DA0")]],
-       desc="实线(左轴)=各池每 10 分钟任务量:succeeded/failed 是进入终态的任务数(包含预处理失败),"
+       desc="实线(左轴)=各池每 10 分钟任务量:succeeded/failed/warning 是进入终态的任务数"
+            "(失败含预处理失败;warning 主要是 NSFW W1001 拒绝,不计入失败),"
             "submitted 是成功受理写入数据库的任务数;蓝/紫色专门表示 submitted,内部重试不重复计数。"
             "窗口为 $__rate_interval,最小步长 10 分钟,因此每点约表示 10 分钟任务量。"
             "虚线(右轴)=各 Counter 对应的分池累计值,从数据库分池指标升级时开始,升级前历史不回填,"
@@ -2015,7 +2080,7 @@ def build_phanmovie_m1():
     row("运行与健康")
     ts("Executor 管辖 GPU 状态(非利用率)",
        [('max by (namespace,service,state) (phanmovie_gpus{%s})' % PHANMOVIE_NS,
-         "{{service}} {{state}}")], w=8, stacking=True, minv=0,
+         "{{service}} {{state}}")], w=8, minv=0,
        overrides=[{"matcher": {"id": "byRegexp", "options": ".* idle$"},
                    "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "green"}}]},
                   {"matcher": {"id": "byRegexp", "options": ".* busy$"},
@@ -2044,6 +2109,7 @@ def build_phanmovie_m1():
     _y[0] += 8
 
     collapsed_row("补充:共享 DB 全局指标(非 H3 同口径)", phanmovie_supplemental_panels)
+    collapsed_row("补充:错误与警告明细", phanmovie_error_panels)
 
     return {"uid": "phanmovie-m1-video", "title": "Phanmovie M1 视频生成",
             "tags": ["phanmovie", "video", "m1"], "timezone": "browser", "schemaVersion": 42,

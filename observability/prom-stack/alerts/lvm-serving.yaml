@@ -8,9 +8,10 @@
 #   H3QueueOldestTaskStuck  最老任务年龄 > 1 小时(queued / running 分开报)
 #   H3GPUMemUsageHigh       h3 占用的 GPU 卡显存占用率 > 90%
 # 前两条阈值与 h3 服务侧 2026-09-29 对齐(失败 >2/10m、最老 >1h),非从 monitor 迁移。
-# 下方三个 Phanmovie 告警沿用相同阈值/持续时间。它当前的失败指标是 Retention 存量,
-# 所以失败告警只能报「10 分钟保留失败数净增」,不能伪装成真实失败事件数;最老年龄也
-# 只有全局 ready,没有 H3 的 running 年龄。GPU 显存规则则与 H3 同口径、只替换 namespace。
+# Phanmovie 侧:PhanmoviePoolFailuresHigh 基于 0.1.1 分池持久 Counter 报每池真实新增;
+# PhanmovieQueueOldestTaskStuck 按用户口径为 >1200s(20 分钟)持续 10m;增强链路两条
+# (FallbackFailedHigh / AttemptErrorsHigh)基于 0.1.1 的分池持久 Counter,offset 差值报
+# 窗口新增数。GPU 显存规则与 H3 同口径、只替换 namespace。
 #
 # ⚠️ metadata.labels 必须带 release: kube-prometheus-stack ——
 #    本集群 Prometheus 的 ruleSelector 就是 matchLabels{release: kube-prometheus-stack},
@@ -20,7 +21,7 @@
 # severity 决定通知渠道(见 overrides.yaml 的 alertmanager.route):
 #   critical → receiver phone   warning/info → receiver all
 # channel 决定进哪个 IM 群:alert-webhook 按这个 label 分流。h3 的值守在 infra 侧,
-# 本文件统一 channel: infra。
+# 全部 channel: infra;Phanmovie 是业务方消费,全部 channel: business(WLCB-New LLM 服务群)。
 #   ⚠️ 新增规则记得带上 channel:漏了不报错,只会落到 webhook 的兜底路由进大群。
 #
 # ── h3 队列指标的两个口径(来自 build_dash.py 的 H3 注释,写规则前必须知道)──
@@ -89,7 +90,6 @@ spec:
           annotations:
             summary: "h3 最老 {{ $labels.kind }} 任务已 {{ $value | humanizeDuration }}"
             description: "最老 {{ $labels.kind }} 任务(queued=排队中 / running=运行中)年龄超过 1 小时。排队老说明队列消化不动,运行中老说明单任务卡死,先看 SGLang 后端状态。"
-
     # ---------------- h3 占用的 GPU(数据源:DCGM)----------------
     # 为什么只报 h3 的卡、不做全集群规则:LLM 推理的卡显存常年 >90%(KV cache 按
     # mem_fraction_static 预分配,稳态即高位),全集群 ">90%" 的规则会常亮、失去信号
@@ -134,10 +134,36 @@ spec:
     - name: phanmovie-m1-serving.rules
       interval: 30s
       rules:
+        # 0.1.1 起有了分池持久 Counter phanmovie_pool_jobs_finished_total{pool,status},
+        # 可以直接报「每池 10 分钟真实新增失败 > 10」(warning → 只进 webhook 群,不电话)。
+        # 口径要点:
+        #   · 同池多个 API 副本读同一 DB、报同一值 → 先 max by (namespace,job,pool) 去重,
+        #     再按 pool 取差;两个池(msr_two_stages / ti2vid_two_stages)各自成一条告警。
+        #   · 计数器存数据库、跨 Pod 重启单调 → 用 offset 10m 差值而非 rate(),语义就是
+        #     「窗口内新增个数」,与 H3QueueFailuresHigh 同风格。
+        #   · 只计 status="failed"(含预处理失败);warning(NSFW W1001)是业务拒绝,不计入。
+        #   · for=2m:差值一旦过 10 会保持到失败滑出窗口(≥10 分钟),2m 只挡单次抓取毛刺。
+        # 已知盲区(与 H3 同理):某池 failed series 刚出现(不满 10m)时 offset 取不到值,
+        # 首批失败漏报;series 老化后自愈。
+        - alert: PhanmoviePoolFailuresHigh
+          expr: |
+            (sum by (namespace, pool) (max by (namespace, job, pool) (
+               phanmovie_pool_jobs_finished_total{namespace="phanmovie-m1", status="failed"}))
+              - sum by (namespace, pool) (max by (namespace, job, pool) (
+               phanmovie_pool_jobs_finished_total{namespace="phanmovie-m1", status="failed"} offset 10m)))
+              > 10
+          for: 2m
+          labels:
+            severity: warning
+            channel: business
+          annotations:
+            summary: "Phanmovie {{ $labels.pool }} 10 分钟内新增 {{ $value | printf \"%.0f\" }} 个失败任务"
+            description: "该池近 10 分钟进入 failed 终态的任务超过 10 个(含预处理失败,不含 NSFW warning)。计数器存共享 DB,跨 Pod 重启单调;若该池此前从未失败过(series 不满 10 分钟),首批失败会被漏报,属一次性盲区。Dashboard: Phanmovie M1 → 任务量/当前状态。"
+
         # 与 H3 相同的 10m 窗口和 >2 阈值,但语义只能是「保留失败数净增」。
-        # Retention 清理会让 Gauge 下降,因此同期发生的新失败可能被清理抵消而漏报;
-        # 必须等应用提供持久化完成事件 Counter 后,才能升级为真实新增失败告警。
-        # 这种写法不会在 6 个失败长期不变时持续报警;只有净增超过 2 才触发。
+        # 注: PhanmoviePoolFailuresHigh 已能提供分池真实新增失败,本规则作为
+        # 全局兑底保留(retained_failures 覆盖所有 pool 合计),两者重叠时优先看分池告警。
+        # Retention 清理会让 Gauge 下降,因此同期发生的新失败可能被清理抵消而漏报。
         - alert: PhanmovieRetainedFailuresIncreased
           expr: |
             (max(phanmovie_retained_failures{namespace="phanmovie-m1"})
@@ -145,22 +171,59 @@ spec:
           for: 2m
           labels:
             severity: warning
-            channel: infra
+            channel: business
           annotations:
             summary: "Phanmovie 10 分钟内保留失败任务净增 {{ $value | printf \"%.0f\" }} 个"
             description: "全局保留失败任务数在 10 分钟内净增超过 2 个。该值是所有 pool 的共享 DB 汇总,不能按 pool 拆分;Retention 同期清理可能抵消新增失败,因此这不是精确失败事件数,待完成事件 Counter 补齐。"
 
-        # 对齐 H3QueueOldestTaskStuck 的 queued 部分。当前没有最老 execute 年龄指标,
+        # 最老 ready 任务年龄 > 20 分钟且持续 10 分钟即报(替换旧的 1h/5m 口径:
+        # Phanmovie 队列消化快,小时级才发现已经太晚)。当前没有最老 execute 年龄指标,
         # 不增加 running 分支;ready 为 0 或无 ready 任务时告警自动 resolved。
         - alert: PhanmovieQueueOldestTaskStuck
-          expr: max(phanmovie_oldest_ready_seconds{namespace="phanmovie-m1"}) > 3600
-          for: 5m
+          expr: max(phanmovie_oldest_ready_seconds{namespace="phanmovie-m1"}) > 1200
+          for: 10m
           labels:
             severity: warning
-            channel: infra
+            channel: business
           annotations:
             summary: "Phanmovie 最老 ready 任务已 {{ $value | humanizeDuration }}"
-            description: "共享 DB 所有 pool/recipe 中,最老 ready 任务从创建起已超过 1 小时,说明队列持续消化不动。当前没有最老 execute 年龄指标,因此本规则只覆盖 ready,不覆盖运行中卡死。"
+            description: "共享 DB 所有 pool/recipe 中,最老 ready 任务从创建起超过 20 分钟且持续 10 分钟未消化,队列可能堵了或 Executor 不足。该值是全局汇总,不分 msr/ti2vid;当前也没有最老 execute 年龄指标,不覆盖运行中卡死。"
+
+        # 增强链路自愈失败:kimi-k3.1-pro 出错 → 自动切到备用模型 Qwen4-35B-A3B 重试,
+        # 但 result=failed 表示连备用模型也未产出可用结果(主备同时异常/下游瓶颈)。
+        # 只对最终业务后果告警:fallback succeeded 是正常自愈不报;切换动作本身不是故障。
+        # 阈值为每池 10 分钟 > 3 次(生产实测 failed 远低于 succeeded,占比极小);持续 10m 拒单次毛刺。
+        - alert: PhanmovieEnhancerFallbackFailedHigh
+          expr: |
+            (sum by (pool) (max by (namespace, job, pool, from_model, to_model, result) (
+               phanmovie_enhancer_fallback_total{namespace="phanmovie-m1", result="failed"}))
+              - sum by (pool) (max by (namespace, job, pool, from_model, to_model, result) (
+               phanmovie_enhancer_fallback_total{namespace="phanmovie-m1", result="failed"} offset 10m)))
+              > 3
+          for: 10m
+          labels:
+            severity: warning
+            channel: business
+          annotations:
+            summary: "{{ $labels.pool }} 增强模型回退后仍失败,近 10 分钟新增 {{ $value | printf \"%.0f\" }} 次"
+            description: "增强链路 kimi-k3.1-pro 出错自动切到备用模型重试,但备用模型也未成功(result=failed),近 10 分钟新增超过 3 个。说明主备模型同时有问题,先看 Dashboard「终态错误(按 code)」里 E2011/E2009 是否同涨、模型服务本身健康状态。计数器存共享 DB 跨 Pod 单调,用 offset 差值报窗口新增数。"
+
+        # 主模型不稳的领先信号:E 类请求级错误(E2011 为主)持续高位时,fallback failed 通常随后跟进。
+        # 注意这是「尝试次数」(一次任务可多次重试),远大于任务数;阈值起点较宽,观察几天后调优。
+        - alert: PhanmovieEnhancerAttemptErrorsHigh
+          expr: |
+            (sum by (pool, model) (max by (namespace, job, pool, model, code) (
+               phanmovie_enhancer_attempt_errors_total{namespace="phanmovie-m1"}))
+              - sum by (pool, model) (max by (namespace, job, pool, model, code) (
+               phanmovie_enhancer_attempt_errors_total{namespace="phanmovie-m1"} offset 10m)))
+              > 20
+          for: 15m
+          labels:
+            severity: warning
+            channel: business
+          annotations:
+            summary: "{{ $labels.pool }} 增强模型 {{ $labels.model }} 调用错误激增,近 10 分钟 {{ $value | printf \"%.0f\" }} 次"
+            description: "增强阶段模型请求失败的尝试次数(不含 NSFW;含重试,非任务数)近 10 分钟新增超过 20 且已持续 15 分钟,主模型可能不稳,大量任务正靠 fallback 自愈;若继续恶化会触发 FallbackFailedHigh。先用 Explore 按 code 展开(E2011 为常见限流类错误)。"
 
     # ---------------- Phanmovie 占用的 GPU(数据源:DCGM)----------------
     - name: phanmovie-m1-gpu.rules
@@ -178,7 +241,7 @@ spec:
           for: 10m
           labels:
             severity: warning
-            channel: infra
+            channel: business
           annotations:
             summary: "Phanmovie {{ $labels.Hostname }} GPU{{ $labels.gpu }} 显存占用 {{ $value | humanizePercentage }}"
             description: "phanmovie-m1 占用的这张卡显存占用率超过 90%,已持续 10 分钟。只统计 exported_namespace=phanmovie-m1 的卡,其他服务的卡不在范围内。"

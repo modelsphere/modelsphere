@@ -61,7 +61,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;正在执行=execute,积压=ready(仅等待 Executor 的任务,不含执行中;与 H3 的 queued+running 口径不同),均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。错误24h=按 finished_at 统计的各池滚动最近 24h 失败数(含预处理失败),固定窗口,不随 Grafana 时间范围变化;首次升级仅从仍保留的任务补入最近一天终态记录。router 没有池级业务指标,业务列空白属正常;采集缺失时也不伪装成 0。重启24h 包含 server 和 executor 容器。",
+      "description": "每个工作负载一行,与 H3 表格的口径对齐。状态:UP(就绪≥期望)/降级/DOWN;正在执行=execute,积压=ready(仅等待 Executor 的任务,不含执行中;与 H3 的 queued+running 口径不同),均只统计当前 pool + recipe,同一池 API 副本先取 max 去重。警告24h=warning 终态(主要是 NSFW W1001 拒绝),不计入错误24h;错误24h=按 finished_at 统计的各池滚动最近 24h 失败数(含预处理失败),固定窗口,不随 Grafana 时间范围变化;首次升级仅从仍保留的任务补入最近一天终态记录。router 没有池级业务指标,业务列空白属正常;采集缺失时也不伪装成 0。重启24h 包含 server 和 executor 容器。",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -137,6 +137,17 @@
         },
         {
           "refId": "G",
+          "expr": "(sum by (namespace,deployment) (label_replace(max by (namespace,job,pool) (phanmovie_pool_completed_24h{namespace=~\"$namespace\",status=\"warning\"}), \"deployment\", \"$1\", \"job\", \"(.*)\"))) and on (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"}))",
+          "legendFormat": "警告24h",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "format": "table",
+          "instant": true
+        },
+        {
+          "refId": "H",
           "expr": "round(sum by (namespace,deployment) (increase(label_replace(kube_pod_container_status_restarts_total{namespace=~\"$namespace\",pod=~\".*phanmovie-m1-.*-[a-z0-9]{8,10}-[a-z0-9]{5}\"}, \"deployment\", \"$1\", \"pod\", \"^(.*)-[a-z0-9]{8,10}-[a-z0-9]{5}$\")[24h:1h]))) or (0 * sum by (namespace,deployment) (sum by (namespace,deployment) (kube_deployment_status_replicas_ready{namespace=~\"$namespace\",deployment=~\".*phanmovie-m1-.*\"})))",
           "legendFormat": "重启24h",
           "datasource": {
@@ -223,6 +234,18 @@
               {
                 "id": "custom.width",
                 "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "警告24h"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
               }
             ]
           },
@@ -343,6 +366,40 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "警告24h"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 10
+                    },
+                    {
+                      "color": "red",
+                      "value": 30
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "错误24h"
             },
             "properties": [
@@ -429,7 +486,8 @@
               "Value #D": "正在执行",
               "Value #E": "积压",
               "Value #F": "错误24h",
-              "Value #G": "重启24h",
+              "Value #G": "警告24h",
+              "Value #H": "重启24h",
               "deployment": "工作负载"
             },
             "indexByName": {
@@ -439,8 +497,9 @@
               "Value #B": 3,
               "Value #D": 4,
               "Value #E": 5,
-              "Value #F": 6,
-              "Value #G": 7
+              "Value #G": 6,
+              "Value #F": 7,
+              "Value #H": 8
             }
           }
         }
@@ -478,7 +537,7 @@
       "description": "取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。按 workflow_name 分池,只统计成功受理并写入数据库的任务;内部重试/重投不重复计数。",
       "gridPos": {
         "h": 4,
-        "w": 8,
+        "w": 6,
         "x": 0,
         "y": 10
       },
@@ -532,8 +591,8 @@
       "description": "取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。按池统计已完成、指标标记 status=succeeded 的任务;较早提交的任务在当前区间完成也计入。",
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 8,
+        "w": 6,
+        "x": 6,
         "y": 10
       },
       "targets": [
@@ -578,6 +637,60 @@
     {
       "type": "stat",
       "id": 7,
+      "title": "警告数",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。按池统计进入 warning 终态的任务(主要是 NSFW W1001 拒绝);不计入失败数。",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"warning\"}))\n  - (max by (namespace,pool,status) (phanmovie_pool_jobs_finished_total{namespace=~\"$namespace\",status=\"warning\"} offset $__range))",
+          "legendFormat": "{{pool}} / {{status}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "yellow"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "auto",
+        "textMode": "value_and_name",
+        "wideLayout": false,
+        "colorMode": "background_solid",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "type": "stat",
+      "id": 8,
       "title": "失败数",
       "datasource": {
         "type": "prometheus",
@@ -586,8 +699,8 @@
       "description": "取共享数据库的分池持久 Counter 在区间首尾的差值,同一任务池的多个 API 副本用 max 合并。区间起点必须已有分池指标样本;累计计数从数据库升级开始,升级前历史不回填,两端边界受默认 30s 采集间隔影响。按池统计进入 failed 终态的任务,包含预处理失败;分池累计值跨 recipe 合并。",
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 16,
+        "w": 6,
+        "x": 18,
         "y": 10
       },
       "targets": [
@@ -631,7 +744,7 @@
     },
     {
       "type": "row",
-      "id": 8,
+      "id": 9,
       "title": "积压与吞吐",
       "collapsed": false,
       "gridPos": {
@@ -643,13 +756,13 @@
     },
     {
       "type": "timeseries",
-      "id": 9,
+      "id": 10,
       "title": "积压任务(按能力池 × 状态)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "与 H3 的 queued/running 对齐:ready 表示等待 Executor,execute 表示正在执行,堆叠顶端是该 recipe 的总积压(ready+execute)。同 pool + Service 的 API 副本先取 max 去重。这里只统计当前 recipe;改变权重或 RECIPE_REVISION 后,新旧 recipe 的队列互不可见。",
+      "description": "与 H3 的 queued/running 对齐:ready 表示等待 Executor,execute 表示正在执行,四条线独立显示各自真实值(不堆叠,避免顶端叠加成假总量)。同 pool + Service 的 API 副本先取 max 去重。这里只统计当前 recipe;改变权重或 RECIPE_REVISION 后,新旧 recipe 的队列互不可见。",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -683,10 +796,7 @@
             "drawStyle": "line",
             "fillOpacity": 12,
             "showPoints": "never",
-            "lineWidth": 1,
-            "stacking": {
-              "mode": "normal"
-            }
+            "lineWidth": 1
           },
           "min": 0
         },
@@ -706,13 +816,13 @@
     },
     {
       "type": "timeseries",
-      "id": 10,
+      "id": 11,
       "title": "完成量(每 10 分钟)+ 历史累计",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "实线(左轴)=各池每 10 分钟任务量:succeeded/failed 是进入终态的任务数(包含预处理失败),submitted 是成功受理写入数据库的任务数;蓝/紫色专门表示 submitted,内部重试不重复计数。窗口为 $__rate_interval,最小步长 10 分钟,因此每点约表示 10 分钟任务量。虚线(右轴)=各 Counter 对应的分池累计值,从数据库分池指标升级时开始,升级前历史不回填,Pod 重启和任务 Retention 清理不会扣减。取消/purge 不属于 finished,不计入成功/失败线。",
+      "description": "实线(左轴)=各池每 10 分钟任务量:succeeded/failed/warning 是进入终态的任务数(失败含预处理失败;warning 主要是 NSFW W1001 拒绝,不计入失败),submitted 是成功受理写入数据库的任务数;蓝/紫色专门表示 submitted,内部重试不重复计数。窗口为 $__rate_interval,最小步长 10 分钟,因此每点约表示 10 分钟任务量。虚线(右轴)=各 Counter 对应的分池累计值,从数据库分池指标升级时开始,升级前历史不回填,Pod 重启和任务 Retention 清理不会扣减。取消/purge 不属于 finished,不计入成功/失败线。",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -858,6 +968,36 @@
           {
             "matcher": {
               "id": "byRegexp",
+              "options": ".* warning$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* warning 累计$"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "dark-yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
               "options": ".* submitted$"
             },
             "properties": [
@@ -906,7 +1046,7 @@
     },
     {
       "type": "timeseries",
-      "id": 11,
+      "id": 12,
       "title": "最老任务年龄(全局 ready)",
       "datasource": {
         "type": "prometheus",
@@ -957,7 +1097,7 @@
     },
     {
       "type": "row",
-      "id": 12,
+      "id": 13,
       "title": "运行与健康",
       "collapsed": false,
       "gridPos": {
@@ -969,7 +1109,7 @@
     },
     {
       "type": "timeseries",
-      "id": 13,
+      "id": 14,
       "title": "Executor 管辖 GPU 状态(非利用率)",
       "datasource": {
         "type": "prometheus",
@@ -1000,10 +1140,7 @@
             "drawStyle": "line",
             "fillOpacity": 12,
             "showPoints": "never",
-            "lineWidth": 1,
-            "stacking": {
-              "mode": "normal"
-            }
+            "lineWidth": 1
           },
           "min": 0
         },
@@ -1069,7 +1206,7 @@
     },
     {
       "type": "timeseries",
-      "id": 14,
+      "id": 15,
       "title": "副本数(期望 / 就绪)",
       "datasource": {
         "type": "prometheus",
@@ -1129,7 +1266,7 @@
     },
     {
       "type": "timeseries",
-      "id": 15,
+      "id": 16,
       "title": "异常(任务 / Executor)",
       "datasource": {
         "type": "prometheus",
@@ -1189,7 +1326,7 @@
     },
     {
       "type": "row",
-      "id": 18,
+      "id": 19,
       "title": "补充:共享 DB 全局指标(非 H3 同口径)",
       "collapsed": true,
       "gridPos": {
@@ -1201,7 +1338,7 @@
       "panels": [
         {
           "type": "timeseries",
-          "id": 16,
+          "id": 17,
           "title": "全局活跃任务(按阶段)",
           "datasource": {
             "type": "prometheus",
@@ -1250,10 +1387,7 @@
                 "drawStyle": "line",
                 "fillOpacity": 12,
                 "showPoints": "never",
-                "lineWidth": 1,
-                "stacking": {
-                  "mode": "normal"
-                }
+                "lineWidth": 1
               },
               "min": 0
             },
@@ -1273,7 +1407,7 @@
         },
         {
           "type": "timeseries",
-          "id": 17,
+          "id": 18,
           "title": "保留任务中的失败 / 接管 / 额外重投",
           "datasource": {
             "type": "prometheus",
@@ -1368,6 +1502,259 @@
                     "value": {
                       "mode": "fixed",
                       "fixedColor": "purple"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "id": 23,
+      "title": "补充:错误与警告明细",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 33
+      },
+      "panels": [
+        {
+          "type": "timeseries",
+          "id": 20,
+          "title": "终态错误(按 code)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "任务终态错误(不含 NSFW,后者计入 warning),按错误码聚合;stage(database/enhancer/executor/gpu)和 model 维度已折叠,需要时用 Explore 按 stage/model 展开。E9999 为兑底错误码。每点约表示 10 分钟新增错误数;无错误时各序列为 0 或无数据,属正常。同池 API 副本先 max 去重。",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 0,
+            "y": 34
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (namespace,pool,code) (rate(max by (namespace,job,pool,stage,model,code) (phanmovie_task_errors_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600",
+              "legendFormat": "{{namespace}} {{pool}} {{code}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "type": "timeseries",
+          "id": 21,
+          "title": "NSFW 拒绝(按模型)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "增强模型判定的 NSFW 终态拒绝(code=W1001),任务计入 warning 而非 failed。按池 × 模型区分,能看出是哪个增强模型在拦;当前生产主力拦截来自 kimi-k3.1-pro。同池 API 副本先 max 去重,与警告数 Stat 口径一致。",
+          "gridPos": {
+            "h": 8,
+            "w": 12,
+            "x": 12,
+            "y": 34
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (namespace,pool,model) (rate(max by (namespace,job,pool,model,code) (phanmovie_nsfw_rejections_total{namespace=~\"$namespace\",code=\"W1001\"})[$__rate_interval:])) * 600",
+              "legendFormat": "{{namespace}} {{pool}} {{model}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "min": 0
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": ".* kimi-k3.1-pro$"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "yellow"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "type": "timeseries",
+          "id": 22,
+          "title": "模型调用错误 / 回退(增强链路)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "实线 = 增强(enhance)阶段每 10 分钟事件数。橙色:模型请求失败的尝试次数(一次任务可多次重试,E2011 是当前主力码),不是任务数;不含 NSFW(W1001 已计入 warning)。绿/黄/红:从主模型切换到备用模型(to_model)的次数按结果拆分,succeeded 量大属正常自愈;failed 表示连备用模型也未能产出可用结果,需优先排查。细分 code 或 from/to 模型时用 Explore。同池 API 副本先 max 去重。",
+          "gridPos": {
+            "h": 8,
+            "w": 24,
+            "x": 0,
+            "y": 42
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (namespace,pool,model) (rate(max by (namespace,job,pool,model,code) (phanmovie_enhancer_attempt_errors_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600",
+              "legendFormat": "{{pool}} {{model}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "sum by (namespace,pool,result) (rate(max by (namespace,job,pool,from_model,to_model,result) (phanmovie_enhancer_fallback_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600",
+              "legendFormat": "fallback→{{pool}} {{to_model}} {{result}}",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "min": 0
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "^fallback→.* failed$"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "red"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "^fallback→.* succeeded$"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "green"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "^fallback→.* warning$"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "yellow"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "^(?!fallback→).*"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "orange"
                     }
                   }
                 ]
