@@ -1,0 +1,23 @@
+# 视频生成 Grafana dashboard(H3 + Phanmovie M1)→ 一个 ConfigMap。
+# 不放进上一级 dashboards/kustomization.yaml:那个目录由 enabled.llmDashboards 下发,
+# 而视频负载只在一部分集群上跑。本目录由 enabled.videoObservability 单独 apply
+# (`make video-dashboards`)。kustomize 不会从父目录递归进这里。
+#
+# ConfigMap 名保持 grafana-dashboard-h3,dashboard uid 保持 h3-video,这样已经装过
+# 旧 H3 ConfigMap 的集群是原地更新,而不是再出现一份同 uid 的 dashboard。
+# server-side apply 与 field-manager 跟上一级和 Makefile 相同,两条路径不抢字段所有权。
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: monitoring
+
+generatorOptions:
+  disableNameSuffixHash: true   # 名字固定,改内容是原地更新而不是新建一个 CM
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/part-of: llm-observability
+
+configMapGenerator:
+  - name: grafana-dashboard-h3
+    files:
+      - h3-dashboard.json

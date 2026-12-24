@@ -349,7 +349,7 @@ The two ways it goes wrong look nothing alike, and neither says "storage":
 
 ## Hooks: the things charts do not own
 
-Six steps are wired to the release they belong to, so a single apply leaves
+Eight steps are wired to the release they belong to, so a single apply leaves
 the cluster complete rather than complete-except-for-a-kubectl-step.
 
 | Hook | Release | Event | Flag |
@@ -359,7 +359,30 @@ the cluster complete rather than complete-except-for-a-kubectl-step.
 | `kubectl apply -f nvidia/network-operator/nic-cluster-policy.yaml` | `network-operator` | postsync | `enabled.nicClusterPolicy` (**off**) |
 | `kubectl apply -f scheduler/volcano/pdb.yaml` | `volcano` | postsync | `enabled.volcanoPdb` |
 | `kubectl apply --server-side -k observability/prom-stack/dashboards/` | `kube-prometheus-stack` | postsync | `enabled.llmDashboards` |
+| `kubectl apply -f observability/prom-stack/alerts/video/` | `kube-prometheus-stack` | postsync | `enabled.videoObservability` (**off**) |
+| `kubectl apply --server-side --field-manager=inference-stack-k8s -k observability/prom-stack/dashboards/video/` | `kube-prometheus-stack` | postsync | `enabled.videoObservability` (**off**) |
 | `make -C middleware/cloudnative-pg init-db` (creates the database and its pooler where missing) | `barman-cloud` | postsync | `enabled.cloudnativePg` (**off**) |
+
+`videoObservability` defaults to false in `environments/default.yaml`. Nothing
+in this repo sets it to true. The two hooks install the merged H3 / Phanmovie
+video PrometheusRule (`alerts/video/`, object `lvm-serving-rules`) and the
+merged dashboard (`dashboards/video/`, ConfigMap `grafana-dashboard-h3`, uid
+`h3-video`). The `llmAlerts` and `llmDashboards` hooks do not pick those
+directories up: `kubectl apply -f` on `alerts/` is not recursive, and
+`dashboards/kustomization.yaml` does not list `video/`.
+
+A cluster that runs H3 or Phanmovie M1 sets `enabled.videoObservability: true`
+in its own environment file. The same applies are `make video-rules` and
+`make video-dashboards` (plus `video-rules-dry`, `video-dashboards-dry`,
+`video-dashboards-diff`). The dashboard field manager is
+`inference-stack-k8s`, the same name the `llmDashboards` hook and the Makefile
+use.
+
+`kubectl apply` does not delete objects that have left the manifest. Clusters
+that already installed the separate H3 and Phanmovie objects still have them
+until someone deletes them. Which object to delete depends on whether the
+cluster wants the merged set; the steps are in
+`observability/prom-stack/dashboards/README.md`.
 
 Four more hooks are checks rather than manifests, and they fail the release
 rather than fix anything: cilium's presync `kubectl get crd
