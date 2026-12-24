@@ -1,0 +1,1539 @@
+{
+  "uid": "mooncake-l3",
+  "title": "Mooncake L3 KV 缓存",
+  "tags": [
+    "llm",
+    "mooncake",
+    "l3"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 42,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "l3svc",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "label": "引擎服务",
+        "description": "只影响「引擎侧 L3 吞吐」面板:按使用 Mooncake 后端的推理服务过滤。master/etcd/容量等面板是集群级的,不受此下拉影响。",
+        "query": {
+          "query": "label_values(sglang:prefetched_tokens_total{storage_backend=\"mooncake\"}, service)",
+          "refId": "ls"
+        },
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "row",
+      "id": 2,
+      "title": "组件健康(master / etcd / worker)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "type": "state-timeline",
+      "id": 3,
+      "title": "组件存活(master / etcd)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "Mooncake 的两类 scrape 目标:`mooncake-master`(索引/分配器)与 `mooncake-etcd`(HA 选主 + oplog 的持久化后端)。**红 = 抓不到**,对应告警 `MooncakeTargetDown`(5m)。存储节点(store / worker)本身不单独暴露 scrape 目标,它们的在线情况看右侧「master 角色」下方的「客户端在线数」和「每 worker 容量」两块。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "up{job=~\"mooncake-(master|etcd)\"}",
+          "legendFormat": "{{job}} {{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "fillOpacity": 80
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "UP",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": false,
+        "tooltip": {
+          "mode": "single",
+          "sort": "none",
+          "hideZeros": false
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "type": "state-timeline",
+      "id": 4,
+      "title": "master 角色(谁在服务 L3)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "按「是否持有 KV 索引」判角色:`master_key_count > 0` = 正在服务。**蓝 = standby 是正常状态**(冷备,不是故障);两条同时变绿只会持续一瞬 —— 那是切主的交接点。⚠️ 本页所有容量/占用面板都只取当前 serving 的那个 master,因为 standby 报的 `segment_*` 是【负数】、DRAM 容量恒 0,跨 master 求和会把真实容量抵消掉(实测会得到负的已用量)。全员 standby 超过 3 分钟 = 告警 `MooncakeNoServingMaster`。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "clamp_max(master_key_count{job=\"mooncake-master\"}, 1)",
+          "legendFormat": "{{instance}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "fillOpacity": 80
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "standby",
+                  "color": "blue",
+                  "index": 0
+                },
+                "1": {
+                  "text": "serving",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": false,
+        "tooltip": {
+          "mode": "single",
+          "sort": "none",
+          "hideZeros": false
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 5,
+      "title": "客户端在线数(store worker + 引擎)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "**这是 worker(store 节点)和引擎客户端的唯一在线视图** —— 它们不暴露自己的 scrape 目标,只在 master 这里登记。`active` 掉下来 = 有 store 或引擎掉了,对应告警 `MooncakeClientsLost`(10m,比 1h 前的峰值少 >20%)。`suspected` 是心跳超时但还没判死的中间态,持续不为 0 说明网络抖或 store 卡住。「segment 段数」是分配器看到的 DRAM 段数量(每个 store 可贡献多段),它和 `active` 一起才能区分「store 进程还在但段掉了」与「整个 store 不见了」。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(master_client_liveness_active_clients{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "active(在线)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max(master_client_liveness_suspected_clients{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "suspected(疑似掉线)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "max(master_client_liveness_offline_clients{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "offline(已判定离线)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "count(segment_total_capacity_bytes{job=\"mooncake-master\"} > 0 and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "segment 段数",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 6,
+      "title": "etcd 健康(HA 的地基)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "etcd 挂了 master 就无法选主、oplog 也写不进去,所以它是 L3 的地基。「有 leader 的成员数」低于多数派 = 告警 `MooncakeEtcdNoQuorum`(2m)。「leader 变更」持续不为 0 = 选举在抖,通常伴随 master 反复切主。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(etcd_server_has_leader{job=\"mooncake-etcd\"} == 1)",
+          "legendFormat": "有 leader 的成员数",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "count(up{job=\"mooncake-etcd\"})",
+          "legendFormat": "成员总数",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(etcd_server_leader_changes_seen_total{job=\"mooncake-etcd\"}[$__rate_interval]))",
+          "legendFormat": "leader 变更/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 7,
+      "title": "容量与剩余",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 8,
+      "title": "剩余容量",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "三层池子各自的剩余字节。**缓存池跑到接近满是设计内的行为**(满了就驱逐),所以这里没有「红线」阈值 —— 真正该关心的是①剩余量【突然】掉一截(段掉线,见告警 `MooncakeCapacityDrop`,判据是 1h 内缩水 >10%)、②满了之后开始拒写(见「空间不足拒写」面板)。未启用 NoF 的集群这条恒为 0,属正常。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(master_total_capacity_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0) - max(master_allocated_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "DRAM 剩余",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max(master_total_file_capacity_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0) - max(master_allocated_file_size_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "disk 剩余",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "max(master_total_nof_capacity_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0) - max(master_nof_allocated_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "NoF 剩余",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 9,
+      "title": "池占用率",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "已分配 / 总容量。**长期贴在 85~95% 是健康的缓存**,不是容量告急 —— 驱逐就是靠这个水位触发的(DRAM 侧 95% 水位线驱逐)。配合下方「驱逐速率」一起看:高占用 + 有驱逐 = 正常周转;高占用 + 驱逐为 0 + 写入失败上升 = 真的卡住了。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(master_allocated_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0) / max(master_total_capacity_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "DRAM",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max(master_allocated_file_size_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0) / max(master_total_file_capacity_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "disk",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 10,
+      "title": "每 worker 占用率(按 segment)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "按 DRAM 段拆开看每个 store worker 的水位(`segment` 标签 = `<store IP>:<端口>`,一个 store 可以有多段)。**各段应当大致齐平** —— 某一段显著偏低多半是它刚加入或刚被重建,显著偏高说明分配不均。这里聚合掉了 `instance`,所以切主时曲线不会断成两截。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (segment) (segment_allocated_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0) / max by (segment) (segment_total_capacity_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "{{segment}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 11,
+      "title": "KV 索引 key 数",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "master 索引里的对象数。**1 小时内掉 >90% = 告警 `MooncakeIndexWiped`**(索引被清空,通常是 master 重启且没能从 oplog/snapshot 恢复)。平时随驱逐上下波动属正常。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 26
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(master_key_count{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "key 总数",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max(master_soft_pin_key_count{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "soft-pin(不参与驱逐)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 12,
+      "title": "每 worker 剩余容量",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "每段还剩多少字节。某一段**归零并停在零**而别的段还有余量 = 该 store 的分配出了问题;所有段一起归零则只是池子满了(正常,看驱逐是否跟上)。",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 26
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (segment) (segment_total_capacity_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0) - max by (segment) (segment_allocated_bytes{job=\"mooncake-master\"} and on(instance) master_key_count{job=\"mooncake-master\"} > 0)",
+          "legendFormat": "{{segment}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 13,
+      "title": "读写流量",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 34
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 14,
+      "title": "读流量(master 视角)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "引擎查「这个 KV 块在哪」的速率,也就是 L3 的读请求量(单发 + batch 两种接口相加;实测生产几乎全走 batch)。**有客户端在线却长时间为 0** = 告警 `MooncakeL3NoTraffic`(30m)。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 35
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(master_batch_get_replica_list_items_total{job=\"mooncake-master\"}[$__rate_interval])) + sum(rate(master_get_replica_list_requests_total{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "查副本 items/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 15,
+      "title": "写流量(master 视角)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "写是两段式:`put_start` 申请并分配空间 → 引擎传数据 → `put_end` 提交。**四条线重合是正常的** —— 每个 start 都走到 end 再入队 offload,实测生产三者逐点相等;真正要看的是它们**分开**的时刻:`start` 远高于 `end` = 大量写启动了却没提交(传输失败或客户端掉线),`offload 完成` 掉在 `入队` 下面 = 沉降跟不上。`offload` 是 DRAM 往盘上沉降的那一段。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 35
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(master_batch_put_start_items_total{job=\"mooncake-master\"}[$__rate_interval])) + sum(rate(master_put_start_requests_total{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "put_start items/s(申请写)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(master_batch_put_end_items_total{job=\"mooncake-master\"}[$__rate_interval])) + sum(rate(master_put_end_requests_total{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "put_end items/s(提交写)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(master_offload_enqueued_total{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "offload 入队/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rate(master_offload_completed_total{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "offload 完成/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 16,
+      "title": "引擎侧 L3 吞吐(tokens/s)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "从**引擎**那一侧看 L3 到底搬了多少 token,是对 master 计数的交叉验证:master 说有读写、引擎这里却是 0,说明请求没真正落到 KV 搬运上。⚠️ **「命中」不是「预取」的子集,两者相除【不是】命中率** —— 实测两次取样命中都【大于】预取(7449 vs 4769、10820 vs 7629),它们是 sglang 里两个不同口径的计数器,只能各看各的趋势。⚠️ sglang 这几个计数器**每个 TP rank 都导出一份完全相同的值**(实测 24h 内 8 个 rank 的极差恒为 0),所以这里先 `max by (pod)` 去重再按 service 求和 —— 直接 `sum` 会放大 8 倍。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 35
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service) (max by (service, pod) (rate(sglang:prefetched_tokens_total{storage_backend=\"mooncake\",service=~\"$l3svc\"}[$__rate_interval])))",
+          "legendFormat": "{{service}} 预取(读回)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum by (service) (max by (service, pod) (rate(sglang:storage_prefetch_hit_tokens_total{storage_backend=\"mooncake\",service=~\"$l3svc\"}[$__rate_interval])))",
+          "legendFormat": "{{service}} 命中",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum by (service) (max by (service, pod) (rate(sglang:hicache_backup_tokens_total{service=~\"$l3svc\"}[$__rate_interval])))",
+          "legendFormat": "{{service}} 回写(backup)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 17,
+      "title": "驱逐",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 43
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 18,
+      "title": "驱逐速率(keys/s)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "**池子满了靠驱逐腾地方,所以这里长期不为 0 是正常的。**两条线重合 = 驱逐全部发生在 DRAM 层(实测 cpu-10 即如此),盘上那层没有单独驱逐。驱逐是「水位触发」而非定时:DRAM 到 95% 或分配失败才会触发一批,所以曲线天然是锯齿状、不是平滑的。占用率很高却**驱逐为 0** 才是故障信号。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 44
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(master_evicted_key_count{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "驱逐 keys/s(全部)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(master_evicted_key_count_mem{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "其中 DRAM 层",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 19,
+      "title": "驱逐数据量(bytes/s)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "驱逐掉的数据量(两条线同样会因为驱逐都在 DRAM 层而重合)。和上面的 keys/s 一起能看出平均对象大小;数量级异常变化(比如突然只驱逐很小的对象)通常意味着写入的 KV 块形态变了。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 44
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(master_evicted_size_bytes{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "驱逐字节/s(全部)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(master_evicted_size_bytes_mem{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "其中 DRAM 层",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 20,
+      "title": "驱逐失败 / offload 失败",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "驱逐是**成批**进行的:一批裹挟上万个 key(实测约 1.9 万),所以批次/s 的量级比左边的 keys/s 小四个数量级 —— 两者不能共用一根纵轴,这也是把批次放在这张图里的原因。其余三条是**腾不出地方的三种表现**:驱逐尝试了但没成功、往盘上沉降失败、以及最终后果 —— 申请写时因没有空间被直接拒绝。拒写占写入比例过高 = 告警 `MooncakeAllocFailuresHigh`(15m)。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 44
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(master_successful_evictions_total{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "驱逐批次/s(成功)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(master_attempted_evictions_total{job=\"mooncake-master\"}[$__rate_interval])) - sum(rate(master_successful_evictions_total{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "驱逐失败批次/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(master_offload_failed_total{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "offload 失败/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "sum(rate(master_put_start_alloc_failures_total{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "空间不足拒写/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 21,
+      "title": "错误统计",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 52
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 22,
+      "title": "读写失败率",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "失败 items / 总 items。对应告警:读 `MooncakeL3ReadFailing`、写 `MooncakeL3WriteFailing`(各 5m)。**「找不到」不算失败** —— 缓存未命中走的是正常返回,这里统计的是查询/写入本身出错。没有流量时分母为 0,曲线会断开而不是显示 0,这是有意的(0/0 画成 0 会让人以为一切正常)。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 53
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum(rate(master_batch_get_replica_list_failed_items_total{job=\"mooncake-master\"}[$__rate_interval])) + sum(rate(master_get_replica_list_failures_total{job=\"mooncake-master\"}[$__rate_interval]))) / (sum(rate(master_batch_get_replica_list_items_total{job=\"mooncake-master\"}[$__rate_interval])) + sum(rate(master_get_replica_list_requests_total{job=\"mooncake-master\"}[$__rate_interval])))",
+          "legendFormat": "读失败率",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "(sum(rate(master_batch_put_start_failed_items_total{job=\"mooncake-master\"}[$__rate_interval])) + sum(rate(master_put_start_failures_total{job=\"mooncake-master\"}[$__rate_interval]))) / (sum(rate(master_batch_put_start_items_total{job=\"mooncake-master\"}[$__rate_interval])) + sum(rate(master_put_start_requests_total{job=\"mooncake-master\"}[$__rate_interval])))",
+          "legendFormat": "写失败率",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 23,
+      "title": "失败绝对量(items/s)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "失败率在低流量时会被放大(一条失败 / 两条请求 = 50%),所以配一张绝对量。「对象已存在」是幂等重写,**不是错误**,放在这里只是因为它常被误读成失败。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 53
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(master_batch_get_replica_list_failed_items_total{job=\"mooncake-master\"}[$__rate_interval])) + sum(rate(master_get_replica_list_failures_total{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "读失败 items/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "sum(rate(master_batch_put_start_failed_items_total{job=\"mooncake-master\"}[$__rate_interval])) + sum(rate(master_put_start_failures_total{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "写失败 items/s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "sum(rate(master_put_start_object_already_exists_total{job=\"mooncake-master\"}[$__rate_interval]))",
+          "legendFormat": "对象已存在/s(非错误)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "lineWidth": 1
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "state-timeline",
+      "id": 24,
+      "title": "当前 L3 告警",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "`alerts/mooncake-l3.yaml` 里这一组规则当前的触发情况,和上面的曲线同屏对照 —— 一眼看出「告警响了」对应的是哪条曲线在动。空白 = 没有触发中的告警。",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 53
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "ALERTS{alertname=~\"Mooncake.*\", alertstate=\"firing\"}",
+          "legendFormat": "{{alertname}} {{pool}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "fillOpacity": 80
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "firing",
+                  "color": "red",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": false,
+        "tooltip": {
+          "mode": "single",
+          "sort": "none",
+          "hideZeros": false
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 28,
+      "title": "HA / oplog / etcd 细节",
+      "collapsed": true,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 61
+      },
+      "panels": [
+        {
+          "type": "timeseries",
+          "id": 25,
+          "title": "oplog(主备复制)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "master 把索引变更写进 etcd 的进度。**「最新」与「已落盘」长期不前进 + 待写条目堆积** = 告警 `MooncakeOplogWriteStalled` / `...Queue`(各 2m):写不进 etcd,此时切主会丢索引。",
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 0,
+            "y": 62
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max(ha_oplog_last_sequence_id{job=\"mooncake-master\"})",
+              "legendFormat": "最新序号",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "max(ha_oplog_applied_sequence_id{job=\"mooncake-master\"})",
+              "legendFormat": "已落盘序号",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "C",
+              "expr": "max(ha_oplog_pending_entries{job=\"mooncake-master\"})",
+              "legendFormat": "待写条目",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "D",
+              "expr": "max(ha_pending_mutation_queue_size{job=\"mooncake-master\"})",
+              "legendFormat": "待处理变更队列",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "type": "timeseries",
+          "id": 26,
+          "title": "standby 追赶情况",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "落后太多 = 告警 `MooncakeStandbyNotReady`(10m),意味着此刻切主会丢掉一段索引。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 8,
+            "y": 62
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max(ha_oplog_standby_lag{job=\"mooncake-master\"})",
+              "legendFormat": "standby 落后条目数",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "max(ha_snapshot_active{job=\"mooncake-master\"})",
+              "legendFormat": "快照进行中",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "C",
+              "expr": "sum(rate(ha_snapshot_errors_total{job=\"mooncake-master\"}[$__rate_interval]))",
+              "legendFormat": "快照错误/s",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "type": "timeseries",
+          "id": 27,
+          "title": "etcd 存储水位",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "etcd 写满配额会**直接变只读**,那时 oplog 停写、HA 失效。>80% = 告警 `MooncakeEtcdDbNearQuota`。持续上涨通常是 oplog 没被裁剪(`MooncakeSnapshotNotTrimming`)。",
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 16,
+            "y": 62
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max(etcd_mvcc_db_total_size_in_bytes{job=\"mooncake-etcd\"}) / max(etcd_server_quota_backend_bytes{job=\"mooncake-etcd\"})",
+              "legendFormat": "DB / 配额",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percentunit",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "lineWidth": 1,
+                "thresholdsStyle": {
+                  "mode": "dashed"
+                }
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "#EAB839",
+                    "value": 0.8
+                  },
+                  {
+                    "color": "red",
+                    "value": 0.95
+                  }
+                ]
+              },
+              "min": 0,
+              "max": 1
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

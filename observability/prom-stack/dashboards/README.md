@@ -20,6 +20,7 @@ stack's own dashboards; every panel reads the in-cluster Prometheus
 | `llm-gpu-dashboard.json` | snapshot of `build_dash.py gpu`, uid `llm-gpu` -- GPU hardware |
 | `h3-dashboard.json` | snapshot of `build_dash.py h3`, uid `h3-video` -- H3 video generation, only for clusters running minimax-h3 |
 | `phanmovie-m1-dashboard.json` | snapshot of `build_dash.py phanmovie-m1`, uid `phanmovie-m1-video` -- Phanmovie M1 jobs, pools, executor GPUs and health |
+| `mooncake-l3-dashboard.json` | snapshot of `build_dash.py mooncake-l3`, uid `mooncake-l3` -- the Mooncake L3 KV-offload store, only for clusters that run one; pairs with `alerts/mooncake-l3.yaml` |
 
 Every dashboard hard-codes its datasource to uid `prometheus`
 (kube-prometheus-stack's default datasource), so a cluster importing them must
@@ -210,6 +211,41 @@ normalise before they filter. Three helpers in the script do that:
 The `$service` dropdown is populated from `bodylog_service_replicas` (live
 service discovery) rather than `bodylog_requests_total` (a cumulative counter),
 so a deleted service leaves the dropdown once it is out of the time window.
+
+## Mooncake L3: gauges take `max`, counters take `sum` (read before editing that page)
+
+Every Mooncake master describes the **same** pool, so the two aggregations are not
+interchangeable, and picking the wrong one fails quietly:
+
+| | aggregation | why |
+|---|---|---|
+| gauges -- capacity, allocated, `master_key_count`, client counts, `segment_*` | `max(... and on(instance) master_key_count > 0)` | `sum()` double-counts a shared quantity. Worse, the **standby reports `segment_*` negated** (measured: `-161061273600` while the leader reports `+161061273600`), so a cross-master sum cancels to roughly zero -- `sum(segment_allocated_bytes)` was measured swinging between `-5.2e11` and `+5.7e11` and ending **negative**, which a panel renders as "the pool has no capacity". The gate also drops the standby's DRAM figure, a flat `0`. |
+| counters -- requests, items, evictions, offload, failures | `sum(rate(...))`, **ungated** | Only one master serves at a time, so the other adds `0` at any instant. Measured across a real handover: the standby's `rate(master_evicted_key_count)` peaked at 751/s while it *was* the leader and sat at exactly `0` afterwards, with the sum tracking the live leader throughout. Gating a counter instead would break `rate()` at every handover. |
+
+The same `sum()`-over-a-shared-pool mistake once shipped in `alerts/mooncake-l3.yaml`
+and fired `MooncakeCapacityDrop` for 54 minutes on a healthy cluster: a one-minute
+leadership overlap let both masters through the gate, `sum` read 2x the real size,
+and `max_over_time(...[1h:1m])` then held that doubled baseline for a full hour.
+
+Two more traps on that page, both measured rather than assumed:
+
+- **sglang exports its L3 counters once per TP rank, with identical values** (the
+  spread across the 8 ranks of a pod was exactly `0` over 24h). Dedupe with
+  `max by (service, pod)` before summing or the throughput reads 8x too high.
+- **`storage_prefetch_hit_tokens_total` is not a subset of `prefetched_tokens_total`**
+  -- hit was measured *above* prefetched twice (7449 vs 4769, then 10820 vs 7629).
+  They are two different counters in sglang; dividing them does not give a hit rate.
+
+Several panels draw lines that **overlap exactly when everything is healthy**
+(`put_start` = `put_end` = offload enqueued; all-layer eviction = DRAM-layer
+eviction, because nothing evicts separately on disk). That is the signal, not a
+missing series -- the panel descriptions say so, keep it that way.
+
+Replay tooling for this page lives outside this repo (it borrows an in-cluster pod to
+reach Prometheus, since the kubeconfigs have `exec` but not `port-forward`): it pulls
+every `expr` out of the generated JSON, substitutes the Grafana variables and reports
+series count and magnitude per target, so a quoting slip surfaces as an error here
+instead of as an empty panel in production.
 
 ## TTFT: non-streaming requests are subtracted in Grafana for now
 
