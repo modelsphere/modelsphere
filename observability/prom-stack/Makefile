@@ -2,7 +2,7 @@ VERSION ?= "87.21.0"
 
 # Keep command targets runnable even when a same-named file or directory exists.
 # In particular, dashboards/ is a real directory next to this Makefile.
-.PHONY: diff setup rules rules-dry dashboards dashboards-gen dashboards-dry dashboards-diff \
+.PHONY: diff setup rules rules-dry dashboards dashboards-gen dashboards-dry dashboards-diff rules-test \
 	video-rules video-rules-dry video-dashboards video-dashboards-dry video-dashboards-diff
 
 diff:
@@ -22,6 +22,11 @@ rules:
 
 rules-dry:
 	kubectl apply -f ./alerts/ --dry-run=server
+
+# Unit-test the alert rules against synthetic series -- no cluster involved.
+# Needs promtool (ships with Prometheus) and PyYAML. Not in CI yet: see #130.
+rules-test:
+	python3 ./tests/test_rules.py
 
 # LLM 推理 Grafana dashboard(ConfigMap,label grafana_dashboard=1,由 grafana sidecar 加载,不属于 chart)
 # dashboards/ 下 kustomization.yaml 把每个 JSON 生成一个 ConfigMap。server-side apply 避免

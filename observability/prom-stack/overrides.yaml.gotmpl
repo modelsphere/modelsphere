@@ -14,6 +14,34 @@ kubeProxy:
 
 prometheus:
   prometheusSpec:
+{{- $mcMasters := dig "mooncake" "masterTargets" list .Values }}
+{{- $mcEtcd := dig "mooncake" "etcdTargets" list .Values }}
+{{- if or $mcMasters $mcEtcd }}
+    # Mooncake L3 lives outside the cluster: static targets, from the environment
+    # file (see `mooncake:` there). The job names are load-bearing -- every rule in
+    # alerts/mooncake-l3.yaml matches them exactly.
+    additionalScrapeConfigs:
+{{- if $mcMasters }}
+      - job_name: mooncake-master
+        scrape_interval: 30s
+        scrape_timeout: 10s
+        static_configs:
+          - targets:
+{{- range $mcMasters }}
+              - {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- if $mcEtcd }}
+      - job_name: mooncake-etcd
+        scrape_interval: 30s
+        scrape_timeout: 10s
+        static_configs:
+          - targets:
+{{- range $mcEtcd }}
+              - {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
     convertClassicHistogramsToNHCB: true
     scrapeClassicHistograms: true
     scrapeNativeHistograms: true
