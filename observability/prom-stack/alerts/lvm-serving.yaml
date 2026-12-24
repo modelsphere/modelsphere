@@ -21,7 +21,7 @@
 # severity 决定通知渠道(见 overrides.yaml 的 alertmanager.route):
 #   critical → receiver phone   warning/info → receiver all
 # channel 决定进哪个 IM 群:alert-webhook 按这个 label 分流。h3 的值守在 infra 侧,
-# 本文件统一 channel: infra。
+# 全部 channel: infra;Phanmovie 是业务方消费,全部 channel: business(WLCB-New LLM 服务群)。
 #   ⚠️ 新增规则记得带上 channel:漏了不报错,只会落到 webhook 的兜底路由进大群。
 #
 # ── h3 队列指标的两个口径(来自 build_dash.py 的 H3 注释,写规则前必须知道)──
@@ -155,7 +155,7 @@ spec:
           for: 2m
           labels:
             severity: warning
-            channel: infra
+            channel: business
           annotations:
             summary: "Phanmovie {{ $labels.pool }} 10 分钟内新增 {{ $value | printf \"%.0f\" }} 个失败任务"
             description: "该池近 10 分钟进入 failed 终态的任务超过 10 个(含预处理失败,不含 NSFW warning)。计数器存共享 DB,跨 Pod 重启单调;若该池此前从未失败过(series 不满 10 分钟),首批失败会被漏报,属一次性盲区。Dashboard: Phanmovie M1 → 任务量/当前状态。"
@@ -171,7 +171,7 @@ spec:
           for: 2m
           labels:
             severity: warning
-            channel: infra
+            channel: business
           annotations:
             summary: "Phanmovie 10 分钟内保留失败任务净增 {{ $value | printf \"%.0f\" }} 个"
             description: "全局保留失败任务数在 10 分钟内净增超过 2 个。该值是所有 pool 的共享 DB 汇总,不能按 pool 拆分;Retention 同期清理可能抵消新增失败,因此这不是精确失败事件数,待完成事件 Counter 补齐。"
@@ -184,7 +184,7 @@ spec:
           for: 10m
           labels:
             severity: warning
-            channel: infra
+            channel: business
           annotations:
             summary: "Phanmovie 最老 ready 任务已 {{ $value | humanizeDuration }}"
             description: "共享 DB 所有 pool/recipe 中,最老 ready 任务从创建起超过 20 分钟且持续 10 分钟未消化,队列可能堵了或 Executor 不足。该值是全局汇总,不分 msr/ti2vid;当前也没有最老 execute 年龄指标,不覆盖运行中卡死。"
@@ -203,7 +203,7 @@ spec:
           for: 10m
           labels:
             severity: warning
-            channel: infra
+            channel: business
           annotations:
             summary: "{{ $labels.pool }} 增强模型回退后仍失败,近 10 分钟新增 {{ $value | printf \"%.0f\" }} 次"
             description: "增强链路 kimi-k3.1-pro 出错自动切到备用模型重试,但备用模型也未成功(result=failed),近 10 分钟新增超过 3 个。说明主备模型同时有问题,先看 Dashboard「终态错误(按 code)」里 E2011/E2009 是否同涨、模型服务本身健康状态。计数器存共享 DB 跨 Pod 单调,用 offset 差值报窗口新增数。"
@@ -220,7 +220,7 @@ spec:
           for: 15m
           labels:
             severity: warning
-            channel: infra
+            channel: business
           annotations:
             summary: "{{ $labels.pool }} 增强模型 {{ $labels.model }} 调用错误激增,近 10 分钟 {{ $value | printf \"%.0f\" }} 次"
             description: "增强阶段模型请求失败的尝试次数(不含 NSFW;含重试,非任务数)近 10 分钟新增超过 20 且已持续 15 分钟,主模型可能不稳,大量任务正靠 fallback 自愈;若继续恶化会触发 FallbackFailedHigh。先用 Explore 按 code 展开(E2011 为常见限流类错误)。"
@@ -241,7 +241,7 @@ spec:
           for: 10m
           labels:
             severity: warning
-            channel: infra
+            channel: business
           annotations:
             summary: "Phanmovie {{ $labels.Hostname }} GPU{{ $labels.gpu }} 显存占用 {{ $value | humanizePercentage }}"
             description: "phanmovie-m1 占用的这张卡显存占用率超过 90%,已持续 10 分钟。只统计 exported_namespace=phanmovie-m1 的卡,其他服务的卡不在范围内。"
