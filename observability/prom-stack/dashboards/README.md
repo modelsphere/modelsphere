@@ -214,6 +214,16 @@ so a deleted service leaves the dropdown once it is out of the time window.
 
 ## Mooncake L3: gauges take `max`, counters take `sum` (read before editing that page)
 
+The page shows **seven panels in two rows**: "is L3 serving" (scrape targets, which
+master holds the index, how many clients and segments are registered) and "is it
+hurting requests" (read/write/reject ratios, engine-side token throughput, pool
+utilisation, firing alerts). Every other panel -- per-worker water marks, raw
+request rates, eviction, oplog, etcd -- is a breakdown you reach for only once one
+of those seven moves, so it sits in a collapsed row: one line each, nothing lost,
+and the page still fits on one screen. Keep new panels out of the two open rows
+unless the metric changes what a request experiences.
+
+
 Every Mooncake master describes the **same** pool, so the two aggregations are not
 interchangeable, and picking the wrong one fails quietly:
 

@@ -2107,15 +2107,25 @@ def mc_eng_rate(metric, sel=MC_ENG):
             % (metric, sel))
 
 
+# Failure/total pairs, shared by the impact row and the diagnostics row below.
+RD_FAIL = mc_rate_pair("master_get_replica_list_failures_total",
+                       "master_batch_get_replica_list_failed_items_total")
+RD_ALL = mc_rate_pair("master_get_replica_list_requests_total",
+                      "master_batch_get_replica_list_items_total")
+WR_FAIL = mc_rate_pair("master_put_start_failures_total",
+                       "master_batch_put_start_failed_items_total")
+WR_ALL = mc_rate_pair("master_put_start_requests_total", "master_batch_put_start_items_total")
+
+
 def mc_health_row():
     statetimeline("组件存活(master / etcd)", 'up{job=~"mooncake-(master|etcd)"}',
-                  "{{job}} {{instance}}", w=12, x=0,
+                  "{{job}} {{instance}}", w=8, x=0,
                   desc="Mooncake 的两类 scrape 目标:`mooncake-master`(索引/分配器)与 `mooncake-etcd`"
                        "(HA 选主 + oplog 的持久化后端)。**红 = 抓不到**,对应告警 `MooncakeTargetDown`(5m)。"
                        "存储节点(store / worker)本身不单独暴露 scrape 目标,它们的在线情况看右侧「master 角色」"
                        "下方的「客户端在线数」和「每 worker 容量」两块。")
     statetimeline("master 角色(谁在服务 L3)", 'clamp_max(master_key_count{%s}, 1)' % MC_J,
-                  "{{instance}}", w=12, x=12,
+                  "{{instance}}", w=8, x=8,
                   mappings=[{"type": "value", "options": {
                       "0": {"text": "standby", "color": "blue", "index": 0},
                       "1": {"text": "serving", "color": "green", "index": 1}}}],
@@ -2125,27 +2135,17 @@ def mc_health_row():
                        "⚠️ 本页所有容量/占用面板都只取当前 serving 的那个 master,因为 standby 报的 `segment_*` 是"
                        "【负数】、DRAM 容量恒 0,跨 master 求和会把真实容量抵消掉(实测会得到负的已用量)。"
                        "全员 standby 超过 3 分钟 = 告警 `MooncakeNoServingMaster`。")
-    _y[0] += 8
     ts("客户端在线数(store worker + 引擎)",
        [(mc_gauge("master_client_liveness_active_clients"), "active(在线)"),
         (mc_gauge("master_client_liveness_suspected_clients"), "suspected(疑似掉线)"),
         (mc_gauge("master_client_liveness_offline_clients"), "offline(已判定离线)"),
         ('count(%s)' % ('segment_total_capacity_bytes{%s} > 0 %s' % (MC_J, MC_GATE)), "segment 段数")],
-       w=12, x=0, minv=0,
+       w=8, x=16, minv=0,
        desc="**这是 worker(store 节点)和引擎客户端的唯一在线视图** —— 它们不暴露自己的 scrape 目标,"
             "只在 master 这里登记。`active` 掉下来 = 有 store 或引擎掉了,对应告警 `MooncakeClientsLost`(10m,比 1h 前的峰值少 >20%)。"
             "`suspected` 是心跳超时但还没判死的中间态,持续不为 0 说明网络抖或 store 卡住。"
             "「segment 段数」是分配器看到的 DRAM 段数量(每个 store 可贡献多段),它和 `active` 一起才能区分"
             "「store 进程还在但段掉了」与「整个 store 不见了」。")
-    ts("etcd 健康(HA 的地基)",
-       [('count(etcd_server_has_leader{job="mooncake-etcd"} == 1)', "有 leader 的成员数"),
-        ('count(up{job="mooncake-etcd"})', "成员总数"),
-        ('sum(rate(etcd_server_leader_changes_seen_total{job="mooncake-etcd"}[$__rate_interval]))',
-         "leader 变更/s")],
-       w=12, x=12, minv=0,
-       desc="etcd 挂了 master 就无法选主、oplog 也写不进去,所以它是 L3 的地基。"
-            "「有 leader 的成员数」低于多数派 = 告警 `MooncakeEtcdNoQuorum`(2m)。"
-            "「leader 变更」持续不为 0 = 选举在抖,通常伴随 master 反复切主。" + RATE_NOTE)
     _y[0] += 8
 
 
@@ -2169,19 +2169,11 @@ def mc_capacity_row():
             "判据是 1h 内缩水 >10%)、②满了之后开始拒写(见「空间不足拒写」面板)。"
             "未启用 NoF 的集群这条**恒为 0**(该集群上这两个指标根本不存在,"
             "所以查询两侧各补了 `or vector(0)`,否则会是「无数据」而不是 0),属正常。")
-    ts("池占用率", [
-        ('%s / %s' % (mc_gauge("master_allocated_bytes"), mc_gauge("master_total_capacity_bytes")), "DRAM"),
-        ('%s / %s' % (mc_gauge("master_allocated_file_size_bytes"),
-                      mc_gauge("master_total_file_capacity_bytes")), "disk"),
-    ], unit="percentunit", w=8, x=8, minv=0, maxv=1,
-       desc="已分配 / 总容量。**长期贴在 85~95% 是健康的缓存**,不是容量告急 —— 驱逐就是靠这个水位触发的"
-            "(DRAM 侧 95% 水位线驱逐)。配合下方「驱逐速率」一起看:高占用 + 有驱逐 = 正常周转;"
-            "高占用 + 驱逐为 0 + 写入失败上升 = 真的卡住了。")
     ts("每 worker 占用率(按 segment)",
        [('%s / %s' % ('max by (segment) (segment_allocated_bytes{%s} %s)' % (MC_J, MC_GATE),
                       'max by (segment) (segment_total_capacity_bytes{%s} %s)' % (MC_J, MC_GATE)),
          "{{segment}}")],
-       unit="percentunit", w=8, x=16, minv=0, maxv=1,
+       unit="percentunit", w=8, x=8, minv=0, maxv=1,
        desc="按 DRAM 段拆开看每个 store worker 的水位(`segment` 标签 = `<store IP>:<端口>`,一个 store 可以有多段)。"
             "**各段应当大致齐平** —— 某一段显著偏低多半是它刚加入或刚被重建,显著偏高说明分配不均。"
             "这里聚合掉了 `instance`,所以切主时曲线不会断成两截。")
@@ -2222,17 +2214,6 @@ def mc_traffic_row():
             "真正要看的是它们**分开**的时刻:`start` 远高于 `end` = 大量写启动了却没提交"
             "(传输失败或客户端掉线),`offload 完成` 掉在 `入队` 下面 = 沉降跟不上。"
             "`offload` 是 DRAM 往盘上沉降的那一段。" + RATE_NOTE)
-    ts("引擎侧 L3 吞吐(tokens/s)",
-       [(mc_eng_rate("sglang:prefetched_tokens_total"), "{{service}} 预取(读回)"),
-        (mc_eng_rate("sglang:storage_prefetch_hit_tokens_total"), "{{service}} 命中"),
-        (mc_eng_rate("sglang:hicache_backup_tokens_total", 'service=~"$l3svc"'), "{{service}} 回写(backup)")],
-       w=8, x=16, minv=0,
-       desc="从**引擎**那一侧看 L3 到底搬了多少 token,是对 master 计数的交叉验证:"
-            "master 说有读写、引擎这里却是 0,说明请求没真正落到 KV 搬运上。"
-            "⚠️ **「命中」不是「预取」的子集,两者相除【不是】命中率** —— 实测两次取样命中都【大于】预取"
-            "(7449 vs 4769、10820 vs 7629),它们是 sglang 里两个不同口径的计数器,只能各看各的趋势。"
-            "⚠️ sglang 这几个计数器**每个 TP rank 都导出一份完全相同的值**(实测 24h 内 8 个 rank 的极差恒为 0),"
-            "所以这里先 `max by (pod)` 去重再按 service 求和 —— 直接 `sum` 会放大 8 倍。" + RATE_NOTE)
     _y[0] += 8
 
 
@@ -2264,28 +2245,51 @@ def mc_eviction_row():
             "以及最终后果 —— 申请写时因没有空间被直接拒绝。"
             "拒写占写入比例过高 = 告警 `MooncakeAllocFailuresHigh`(15m)。" + RATE_NOTE)
     _y[0] += 8
+    ts("失败绝对量(items/s)",
+       [(RD_FAIL, "读失败 items/s"), (WR_FAIL, "写失败 items/s"),
+        (mc_rate("master_put_start_object_already_exists_total"), "对象已存在/s(非错误)")],
+       w=8, x=0, minv=0,
+       desc="失败率在低流量时会被放大(一条失败 / 两条请求 = 50%),所以配一张绝对量。"
+            "「对象已存在」是幂等重写,**不是错误**,放在这里只是因为它常被误读成失败。" + RATE_NOTE)
+    _y[0] += 8
 
 
 def mc_error_row():
-    rd_fail = mc_rate_pair("master_get_replica_list_failures_total",
-                           "master_batch_get_replica_list_failed_items_total")
-    rd_all = mc_rate_pair("master_get_replica_list_requests_total",
-                          "master_batch_get_replica_list_items_total")
-    wr_fail = mc_rate_pair("master_put_start_failures_total",
-                           "master_batch_put_start_failed_items_total")
-    wr_all = mc_rate_pair("master_put_start_requests_total", "master_batch_put_start_items_total")
-    ts("读写失败率", [('(%s) / (%s)' % (rd_fail, rd_all), "读失败率"),
-                 ('(%s) / (%s)' % (wr_fail, wr_all), "写失败率")],
+    ts("读写失败率 / 拒写率", [
+        ('(%s) / (%s)' % (RD_FAIL, RD_ALL), "读失败率"),
+        ('(%s) / (%s)' % (WR_FAIL, WR_ALL), "写失败率"),
+        # Same denominator as the write-failure ratio on purpose: a rejected write
+        # never reaches put_start's failure counter, so the two are disjoint and
+        # only comparable when divided by the same total.
+        ('(%s) / (%s)' % (mc_rate("master_put_start_alloc_failures_total"), WR_ALL),
+         "空间不足拒写率"),
+    ],
        unit="percentunit", w=8, x=0, minv=0,
-       desc="失败 items / 总 items。对应告警:读 `MooncakeL3ReadFailing`、写 `MooncakeL3WriteFailing`(各 5m)。"
+       desc="三条都是**引擎真正受影响**的口径:读不回(回退重算,TTFT 变长)、写不进、"
+            "以及池子腾不出空间而被直接拒写。对应告警 `MooncakeL3ReadFailing` / `MooncakeL3WriteFailing`(各 5m)"
+            "与 `MooncakeAllocFailuresHigh`(15m)。"
             "**「找不到」不算失败** —— 缓存未命中走的是正常返回,这里统计的是查询/写入本身出错。"
             "没有流量时分母为 0,曲线会断开而不是显示 0,这是有意的(0/0 画成 0 会让人以为一切正常)。" + RATE_NOTE)
-    ts("失败绝对量(items/s)",
-       [(rd_fail, "读失败 items/s"), (wr_fail, "写失败 items/s"),
-        (mc_rate("master_put_start_object_already_exists_total"), "对象已存在/s(非错误)")],
+    ts("引擎侧 L3 吞吐(tokens/s)",
+       [(mc_eng_rate("sglang:prefetched_tokens_total"), "{{service}} 预取(读回)"),
+        (mc_eng_rate("sglang:storage_prefetch_hit_tokens_total"), "{{service}} 命中"),
+        (mc_eng_rate("sglang:hicache_backup_tokens_total", 'service=~"$l3svc"'), "{{service}} 回写(backup)")],
        w=8, x=8, minv=0,
-       desc="失败率在低流量时会被放大(一条失败 / 两条请求 = 50%),所以配一张绝对量。"
-            "「对象已存在」是幂等重写,**不是错误**,放在这里只是因为它常被误读成失败。" + RATE_NOTE)
+       desc="从**引擎**那一侧看 L3 到底搬了多少 token,是对 master 计数的交叉验证:"
+            "master 说有读写、引擎这里却是 0,说明请求没真正落到 KV 搬运上。"
+            "⚠️ **「命中」不是「预取」的子集,两者相除【不是】命中率** —— 实测两次取样命中都【大于】预取"
+            "(7449 vs 4769、10820 vs 7629),它们是 sglang 里两个不同口径的计数器,只能各看各的趋势。"
+            "⚠️ sglang 这几个计数器**每个 TP rank 都导出一份完全相同的值**(实测 24h 内 8 个 rank 的极差恒为 0),"
+            "所以这里先 `max by (pod)` 去重再按 service 求和 —— 直接 `sum` 会放大 8 倍。" + RATE_NOTE)
+    ts("池占用率", [
+        ('%s / %s' % (mc_gauge("master_allocated_bytes"), mc_gauge("master_total_capacity_bytes")), "DRAM"),
+        ('%s / %s' % (mc_gauge("master_allocated_file_size_bytes"),
+                      mc_gauge("master_total_file_capacity_bytes")), "disk"),
+    ], unit="percentunit", w=8, x=16, minv=0, maxv=1,
+       desc="已分配 / 总容量。**长期贴在 85~95% 是健康的缓存**,不是容量告急 —— 驱逐就是靠这个水位触发的"
+            "(DRAM 侧 95% 水位线驱逐)。配合下方「驱逐速率」一起看:高占用 + 有驱逐 = 正常周转;"
+            "高占用 + 驱逐为 0 + 写入失败上升 = 真的卡住了。")
+    _y[0] += 8
     mc_alerts = ('ALERTS{alertname=~"Mooncake.*", alertstate="firing", pool!=""} or '
                  'label_replace(ALERTS{alertname=~"Mooncake.*", alertstate="firing", pool=""},'
                  ' "pool", "-", "", "")')
@@ -2293,7 +2297,7 @@ def mc_error_row():
     # the other rules have no such label, so the placeholder keeps the legend from
     # depending on how Grafana renders an unresolved {{pool}}.
     statetimeline("当前 L3 告警", mc_alerts,
-                  "{{alertname}} {{pool}}", w=8, x=16,
+                  "{{alertname}} {{pool}}", w=24, x=0,
                   mappings=[{"type": "value", "options": {"1": {"text": "firing", "color": "red", "index": 0}}}],
                   thresholds={"steps": [{"color": "green", "value": None}, {"color": "red", "value": 1}]},
                   desc="`alerts/mooncake-l3.yaml` 里这一组规则当前的触发情况,和上面的曲线同屏对照 —— "
@@ -2302,24 +2306,34 @@ def mc_error_row():
 
 
 def mc_ha_panels():
+    ts("etcd 健康(HA 的地基)",
+       [('count(etcd_server_has_leader{job="mooncake-etcd"} == 1)', "有 leader 的成员数"),
+        ('count(up{job="mooncake-etcd"})', "成员总数"),
+        ('sum(rate(etcd_server_leader_changes_seen_total{job="mooncake-etcd"}[$__rate_interval]))',
+         "leader 变更/s")],
+       w=8, x=0, minv=0,
+       desc="etcd 挂了 master 就无法选主、oplog 也写不进去,所以它是 L3 的地基。"
+            "「有 leader 的成员数」低于多数派 = 告警 `MooncakeEtcdNoQuorum`(2m)。"
+            "「leader 变更」持续不为 0 = 选举在抖,通常伴随 master 反复切主。" + RATE_NOTE)
     ts("oplog(主备复制)",
        [('max(ha_oplog_last_sequence_id{%s})' % MC_J, "最新序号"),
         ('max(ha_oplog_applied_sequence_id{%s})' % MC_J, "已落盘序号"),
         ('max(ha_oplog_pending_entries{%s})' % MC_J, "待写条目"),
         ('max(ha_pending_mutation_queue_size{%s})' % MC_J, "待处理变更队列")],
-       w=8, x=0, minv=0,
+       w=8, x=8, minv=0,
        desc="master 把索引变更写进 etcd 的进度。**「最新」与「已落盘」长期不前进 + 待写条目堆积** = "
             "告警 `MooncakeOplogWriteStalled` / `...Queue`(各 2m):写不进 etcd,此时切主会丢索引。")
     ts("standby 追赶情况",
        [('max(ha_oplog_standby_lag{%s})' % MC_J, "standby 落后条目数"),
         ('max(ha_snapshot_active{%s})' % MC_J, "快照进行中"),
         ('%s' % mc_rate("ha_snapshot_errors_total"), "快照错误/s")],
-       w=8, x=8, minv=0,
+       w=8, x=16, minv=0,
        desc="落后太多 = 告警 `MooncakeStandbyNotReady`(10m),意味着此刻切主会丢掉一段索引。" + RATE_NOTE)
+    _y[0] += 8
     ts("etcd 存储水位",
        [('max(etcd_mvcc_db_total_size_in_bytes{job="mooncake-etcd"}) / '
          'max(etcd_server_quota_backend_bytes{job="mooncake-etcd"})', "DB / 配额")],
-       unit="percentunit", w=8, x=16, minv=0, maxv=1,
+       unit="percentunit", w=8, x=0, minv=0, maxv=1,
        thresholds=[("green", 0), ("#EAB839", 0.8), ("red", 0.95)], thr_style="dashed",
        desc="etcd 写满配额会**直接变只读**,那时 oplog 停写、HA 失效。>80% = 告警 `MooncakeEtcdDbNearQuota`。"
             "持续上涨通常是 oplog 没被裁剪(`MooncakeSnapshotNotTrimming`)。")
@@ -2328,17 +2342,18 @@ def mc_ha_panels():
 
 def build_mooncake_l3():
     reset()
-    row("组件健康(master / etcd / worker)")
+    # Two visible rows only: "is L3 serving" and "is it hurting requests".
+    # Everything else is a breakdown you reach for once one of these moves, so it
+    # lives in collapsed rows -- they cost one line each and keep the page one
+    # screen tall.
+    row("L3 是否在服务")
     mc_health_row()
-    row("容量与剩余")
-    mc_capacity_row()
-    row("读写流量")
-    mc_traffic_row()
-    row("驱逐")
-    mc_eviction_row()
-    row("错误统计")
+    row("是否影响到请求")
     mc_error_row()
-    collapsed_row("HA / oplog / etcd 细节", mc_ha_panels)
+    collapsed_row("明细:容量 / 每 worker 水位", mc_capacity_row)
+    collapsed_row("明细:读写流量", mc_traffic_row)
+    collapsed_row("明细:驱逐与失败绝对量", mc_eviction_row)
+    collapsed_row("明细:HA / oplog / etcd", mc_ha_panels)
     return {"uid": "mooncake-l3", "title": "Mooncake L3 KV 缓存", "tags": ["llm", "mooncake", "l3"],
             "timezone": "browser", "schemaVersion": 42, "refresh": "30s",
             "time": {"from": "now-6h", "to": "now"},
