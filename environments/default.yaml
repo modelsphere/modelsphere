@@ -710,6 +710,15 @@ mooncake:
 # per environment or switch enabled.alertWebhook off.
 alertWebhook:
   urls: {}
+  # Namespaces whose upstream kube-prometheus-stack alerts should reach the infra
+  # group on top of the ones this repo installs into (which are derived from
+  # `namespaces` above). Our own alerts carry a `channel` label and do not need
+  # this; it is for the alerts the stack ships, such as KubePodNotReady for a
+  # model's pods. A model namespace is created by the console, not by helmfile,
+  # so this repo cannot know its name.
+  #
+  #   extraNamespaces: [<a model's namespace>, <another one>]
+  extraNamespaces: []
   # A voice-call endpoint for `severity: critical` alerts. EMPTY BY DEFAULT, and
   # an empty value means the Alertmanager config carries no call webhook at all
   # -- so a cluster installed from this repo does not phone anyone until someone
