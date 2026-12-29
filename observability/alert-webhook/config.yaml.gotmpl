@@ -13,6 +13,32 @@ routing:
   - alertname:
     - KubeProxyDown
     - etcdInsufficientMembers
+  # Noise, not a fault: a container hitting its CPU quota is what a quota is for,
+  # and every console replica reports it continuously. Measured on one cluster:
+  # 4 of its 18 firing alerts, all from the same deployment, all day.
+  - alertname:
+    - CPUThrottlingHigh
+  # Our own alerts declare their group with a `channel` label. Everything else --
+  # the alerts kube-prometheus-stack ships, which carry no channel -- goes to the
+  # infra group.
+  #
+  # The last route is the catch-all. It has to name a label rather than be empty:
+  # an empty `match` is rejected (it would match everything in an `ignore` entry
+  # too, which is why), and `status` is the one key every alert in a payload
+  # carries, with only those two values.
+  #
+  # Before this, the catch-all's place was held by a hand-written list of
+  # namespaces, and an alert from a namespace outside it was dropped: the app
+  # answers Alertmanager 200 either way, so the loss showed up only in its own log
+  # (`"dropped":N`). The list had aged into the namespaces of the clusters that
+  # existed when it was written. Measured on two clusters built in December, it
+  # was the sole claimant of 0 and 1 alert respectively, while 4 and 13 alerts
+  # reached no route at all -- `rook-ceph` on both, and `KubePodNotReady` for a
+  # model's own pods on one of them.
+  #
+  # So the default is now "forward" rather than "drop". Failing that way is
+  # noisy, and noise can be seen and silenced in `ignore` above; failing the
+  # other way is a missing page nobody notices.
   routes:
   - match:
       channel:
@@ -23,45 +49,9 @@ routing:
       - infra
     to: infra
   - match:
-      severity:
-      - critical
-    to: infra
-  # Which namespaces' alerts reach the infra group. An alert of ours carries a
-  # `channel` label and is routed above; this rule is for the alerts
-  # kube-prometheus-stack ships, which carry none -- KubePodNotReady,
-  # KubePodCrashLooping, KubePersistentVolumeFillingUp and the rest. A namespace
-  # missing here is not an error anywhere: alert-webhook answers Alertmanager
-  # 200 and drops the alert, so the loss is visible only in its own log
-  # (`"dropped":N`).
-  #
-  # This used to be a hand-written list, and it aged into the namespaces of the
-  # clusters that existed when it was written. Measured on two clusters built in
-  # December: 5 of one cluster's namespaces and 15 of the other's were outside
-  # it, `rook-ceph` among them on both -- so no upstream alert about Ceph, or
-  # about a pod in a model's own namespace, reached anyone.
-  #
-  # So it is derived instead: every namespace this repo installs into, plus the
-  # ones no release of ours owns, plus whatever the environment adds.
-{{- /* Namespaces no release of ours owns, so they are not in `namespaces`. */}}
-{{- $unowned := list "cert-manager" "cilium-secrets" "default" "gateway-secrets"
-                     "kube-node-lease" "kube-public" "middleware" "rdma-injector" }}
-{{- /* Model namespaces of the clusters this list was first written for. A model
-       namespace is created by the console, not by helmfile, so the repo cannot
-       derive it -- a new cluster names its own in `alertWebhook.extraNamespaces`.
-       These five stay only so the clusters already running them keep their
-       coverage when this render changes; they are not a list to grow. */}}
-{{- $existingModels := list "kimi" "minimax-h3" "modelforge" "modelforge-01-glm" "modelforge-02-kimi" }}
-{{- $ns := concat (values .Values.namespaces) $unowned $existingModels
-      (default (list) .Values.alertWebhook.extraNamespaces) | uniq | sortAlpha }}
-  - match:
-      namespace:
-{{- range $ns }}
-      - {{ . }}
-{{- end }}
-    to: infra
-  - match:
-      alertname:
-      - KubeNodeNotReady
+      status:
+      - firing
+      - resolved
     to: infra
   upstreams:
   - msgPrefix: {{ .Values.name }} Kubernetes
