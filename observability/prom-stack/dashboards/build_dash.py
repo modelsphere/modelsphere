@@ -2290,18 +2290,30 @@ def mc_error_row():
             "(DRAM 侧 95% 水位线驱逐)。配合下方「驱逐速率」一起看:高占用 + 有驱逐 = 正常周转;"
             "高占用 + 驱逐为 0 + 写入失败上升 = 真的卡住了。")
     _y[0] += 8
-    mc_alerts = ('ALERTS{alertname=~"Mooncake.*", alertstate="firing", pool!=""} or '
-                 'label_replace(ALERTS{alertname=~"Mooncake.*", alertstate="firing", pool=""},'
-                 ' "pool", "-", "", "")')
+    mc_sel = 'ALERTS{alertname=~"Mooncake.*", alertstate="firing"'
+    # A state-timeline whose query returns NO series does not say "No data" -- it
+    # says "Data does not have a time field", which reads like a broken panel. And
+    # no Mooncake alert firing is the normal case, so the panel looked broken
+    # nearly all the time. This floor series keeps one row on the chart while
+    # nothing is firing, and `unless on()` removes it the moment something is.
+    mc_floor = ('(label_replace(label_replace(vector(0), "alertname",'
+                ' "当前无触发中的告警", "", ""), "pool", "-", "", "")'
+                ' unless on() count(%s}))' % mc_sel)
+    mc_alerts = ('%s, pool!=""} or '
+                 'label_replace(%s, pool=""}, "pool", "-", "", "") or %s'
+                 % (mc_sel, mc_sel, mc_floor))
     # Only MooncakeCapacityDrop carries `pool` (it label_replaces DRAM/disk onto it);
     # the other rules have no such label, so the placeholder keeps the legend from
     # depending on how Grafana renders an unresolved {{pool}}.
     statetimeline("当前 L3 告警", mc_alerts,
                   "{{alertname}} {{pool}}", w=24, x=0,
-                  mappings=[{"type": "value", "options": {"1": {"text": "firing", "color": "red", "index": 0}}}],
+                  mappings=[{"type": "value", "options": {
+                      "0": {"text": "正常", "color": "green", "index": 1},
+                      "1": {"text": "firing", "color": "red", "index": 0}}}],
                   thresholds={"steps": [{"color": "green", "value": None}, {"color": "red", "value": 1}]},
                   desc="`alerts/mooncake-l3.yaml` 里这一组规则当前的触发情况,和上面的曲线同屏对照 —— "
-                       "一眼看出「告警响了」对应的是哪条曲线在动。空白 = 没有触发中的告警。")
+                       "一眼看出「告警响了」对应的是哪条曲线在动。"
+                       "只有一条绿色的「当前无触发中的告警」= 这组规则都没响。")
     _y[0] += 8
 
 

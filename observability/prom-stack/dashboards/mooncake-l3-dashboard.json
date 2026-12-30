@@ -510,7 +510,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "`alerts/mooncake-l3.yaml` 里这一组规则当前的触发情况,和上面的曲线同屏对照 —— 一眼看出「告警响了」对应的是哪条曲线在动。空白 = 没有触发中的告警。",
+      "description": "`alerts/mooncake-l3.yaml` 里这一组规则当前的触发情况,和上面的曲线同屏对照 —— 一眼看出「告警响了」对应的是哪条曲线在动。只有一条绿色的「当前无触发中的告警」= 这组规则都没响。",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -520,7 +520,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "ALERTS{alertname=~\"Mooncake.*\", alertstate=\"firing\", pool!=\"\"} or label_replace(ALERTS{alertname=~\"Mooncake.*\", alertstate=\"firing\", pool=\"\"}, \"pool\", \"-\", \"\", \"\")",
+          "expr": "ALERTS{alertname=~\"Mooncake.*\", alertstate=\"firing\", pool!=\"\"} or label_replace(ALERTS{alertname=~\"Mooncake.*\", alertstate=\"firing\", pool=\"\"}, \"pool\", \"-\", \"\", \"\") or (label_replace(label_replace(vector(0), \"alertname\", \"当前无触发中的告警\", \"\", \"\"), \"pool\", \"-\", \"\", \"\") unless on() count(ALERTS{alertname=~\"Mooncake.*\", alertstate=\"firing\"}))",
           "legendFormat": "{{alertname}} {{pool}}",
           "datasource": {
             "type": "prometheus",
@@ -540,6 +540,11 @@
             {
               "type": "value",
               "options": {
+                "0": {
+                  "text": "正常",
+                  "color": "green",
+                  "index": 1
+                },
                 "1": {
                   "text": "firing",
                   "color": "red",
