@@ -331,8 +331,8 @@ spec:
             severity: warning
             channel: business
           annotations:
-            summary: "{{ $labels.service }} 有 {{ $value }} 个请求被静默截断"
-            description: "一分钟内有超过 10 个请求以 HTTP 200 结束却没有 finish_reason,即响应被中途切断而客户端收到的是成功状态。这种成批出现通常意味着后端引擎在那一刻猝死,把所有在途的流一起带走了。用户侧表现为回答说到一半就停,且不会重试。"
+            summary: "{{ $labels.service }} 有 {{ $value }} 个请求结束时没有 finish_reason"
+            description: "一分钟内有超过 10 个请求以 HTTP 200 结束却没有 finish_reason —— 响应没说明为何停止，而客户端收到的是成功状态，用户侧表现为回答说到一半就停、且不会重试。原因不止一种，按顺序查：①引擎是否重启（看 LLMPodRestarted，或 pod 的 RESTARTS）——有重启才是引擎猝死带走在途流；②没有重启则多半是客户端在流结束前自己断开，判据是 openresty error log 记 client prematurely closed connection 而 upstream prematurely closed / upstream timed out 为 0，常见于客户端总超时早于生成完成（总超时型客户端配了远小于 max_tokens 所需的时间）。"
 
     # ---------------- 网关与控制面 ----------------
     - name: llm-gateway.rules
