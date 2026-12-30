@@ -15,24 +15,31 @@ routing:
     - etcdInsufficientMembers
   # Noise, not a fault: a container hitting its CPU quota is what a quota is for,
   # and every console replica reports it continuously. Measured on one cluster:
-  # 4 of its 18 firing alerts, all from the same deployment, all day.
+  # 4 of its 18 firing alerts, all from the same deployment, all day. `ignore` is
+  # global, so this mutes the alert everywhere, including workloads where
+  # throttling would be a real symptom -- no such workload runs here yet.
   - alertname:
     - CPUThrottlingHigh
-  # Our own alerts declare their group with a `channel` label. Everything else --
-  # the alerts kube-prometheus-stack ships, which carry no channel -- goes to the
-  # infra group.
+  # Our own alerts declare their group with a `channel` label and are routed by it
+  # first. Everything the two `channel` routes do not claim -- the alerts
+  # kube-prometheus-stack ships, which carry no channel, and anything whose
+  # channel is neither of those two -- goes to the infra group.
+  #
+  # Routes are first-match: one without `continue` ends the walk, so an alert a
+  # `channel` route claims never reaches the catch-all.
   #
   # The last route is the catch-all. It has to name a label rather than be empty:
   # an empty `match` is rejected (it would match everything in an `ignore` entry
   # too, which is why), and `status` is the one key every alert in a payload
-  # carries, with only those two values.
+  # carries, with only those two values. The matcher does read it: it looks
+  # `status` up on the alert itself, and every other key under `labels`.
   #
   # Before this, the catch-all's place was held by a hand-written list of
   # namespaces, and an alert from a namespace outside it was dropped: the app
   # answers Alertmanager 200 either way, so the loss showed up only in its own log
   # (`"dropped":N`). The list had aged into the namespaces of the clusters that
   # existed when it was written. Measured on two clusters built in December, it
-  # was the sole claimant of 0 and 1 alert respectively, while 4 and 13 alerts
+  # was the sole claimant of 0 and 1 alert respectively, while 4 and 8 alerts
   # reached no route at all -- `rook-ceph` on both, and `KubePodNotReady` for a
   # model's own pods on one of them.
   #
