@@ -1851,7 +1851,8 @@ def phanmovie_status_table():
     executing = pool_metric('phanmovie_pool_executing_jobs')
     # M1 表格的积压只看 ready(真正等待 Executor 的任务),不叠加 executing。
     # 注:与 H3 的 queued+running 口径不同——M1 正在执行的任务数量单独一列,
-    # 避免“积压一直有值”的阅读困惑;下方堆叠图仍是 ready+execute 全量在途。
+    # 避免“积压一直有值”的阅读困惑;下方“积压与吞吐”图把 ready 与 execute 分成两条线
+    # 各画真实值(不堆叠),要看总在途得自己相加。
     backlog = pool_metric('phanmovie_pool_ready_jobs')
     qs = [
         (R, "就绪"),
