@@ -1,0 +1,42 @@
+name: rules-test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  rules-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install promtool and PyYAML
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        env:
+          # Prometheus release sha256sums.txt, linux-amd64.
+          PROMETHEUS_VERSION: 3.13.1
+          PROMETHEUS_SHA256: 962b812371aff838d152b6ff2d56fdb7a6396f5542f48ebf73421b9721f0d103
+        run: |
+          set -euo pipefail
+          dist="prometheus-${PROMETHEUS_VERSION}.linux-amd64"
+          curl -fsSL --retry 3 -o "$dist.tar.gz" \
+            "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/$dist.tar.gz"
+          echo "$PROMETHEUS_SHA256  $dist.tar.gz" | sha256sum -c -
+          tar -xzf "$dist.tar.gz" "$dist/promtool"
+          "$dist/promtool" --version
+          echo "$PWD/$dist" >> "$GITHUB_PATH"
+
+          # Ubuntu 24.04 system Python 3.12, PyPI manylinux x86_64 wheel.
+          /usr/bin/python3 -m venv venv
+          echo 'PyYAML==6.0.5 --hash=sha256:16aa9de7f6e3f71936a4bd131b00fe968a35c5964ae7a2af6395c69686860426' > requirements.txt
+          venv/bin/python -m pip install --only-binary=:all: --no-deps --require-hashes -r requirements.txt
+          echo "$PWD/venv/bin" >> "$GITHUB_PATH"
+      - name: Test Mooncake L3 alert rules
+        run: make -C observability/prom-stack rules-test
