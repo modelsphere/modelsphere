@@ -2135,17 +2135,25 @@ def mc_health_row():
                        "⚠️ 本页所有容量/占用面板都只取当前 serving 的那个 master,因为 standby 报的 `segment_*` 是"
                        "【负数】、DRAM 容量恒 0,跨 master 求和会把真实容量抵消掉(实测会得到负的已用量)。"
                        "全员 standby 超过 3 分钟 = 告警 `MooncakeNoServingMaster`。")
-    ts("客户端在线数(store worker + 引擎)",
+    ts("客户端在线数(store worker)",
        [(mc_gauge("master_client_liveness_active_clients"), "active(在线)"),
         (mc_gauge("master_client_liveness_suspected_clients"), "suspected(疑似掉线)"),
         (mc_gauge("master_client_liveness_offline_clients"), "offline(已判定离线)"),
         ('count(%s)' % ('segment_total_capacity_bytes{%s} > 0 %s' % (MC_J, MC_GATE)), "segment 段数")],
        w=8, x=16, minv=0,
-       desc="**这是 worker(store 节点)和引擎客户端的唯一在线视图** —— 它们不暴露自己的 scrape 目标,"
-            "只在 master 这里登记。`active` 掉下来 = 有 store 或引擎掉了,对应告警 `MooncakeClientsLost`(10m,比 1h 前的峰值少 >20%)。"
+       desc="**这是 store 节点的唯一在线视图** —— 它们不暴露自己的 scrape 目标,只在 master 这里登记。"
+            "⚠️ **引擎不在这张图里**:master 只登记【挂了段】的客户端,而引擎是纯读写方"
+            "(`global_segment_size: \"0\"`),不贡献段,所以一个都不计入。一次实测扩容可以佐证:"
+            "store 从 4 个加到 13 个时本图同步从 4 走到 13(**不是 9 → 18**),"
+            "而同期五台引擎全程连着 leader(单个引擎 pod 就持有 9 条到 master 端口的 ESTAB 连接),"
+            "master 的心跳速率也始终等于 store 数而非两者之和。"
+            "要看引擎在不在,用下方「引擎侧 L3 吞吐(tokens/s)」那张图。"
+            "`active` 掉下来 = 有 store 掉了,对应告警 `MooncakeClientsLost`(阈值以规则为准)。"
             "`suspected` 是心跳超时但还没判死的中间态,持续不为 0 说明网络抖或 store 卡住。"
-            "「segment 段数」是分配器看到的 DRAM 段数量(每个 store 可贡献多段),它和 `active` 一起才能区分"
-            "「store 进程还在但段掉了」与「整个 store 不见了」。")
+            "「segment 段数」是分配器看到的 DRAM 段数量(每个 store 可贡献多段,也有只挂本地盘段、"
+            "不贡献 DRAM 段的客户端),它和 `active` 一起才能区分"
+            "「store 进程还在但段掉了」与「整个 store 不见了」:**两条线一起掉 = 进程没了,"
+            "只有段数掉 = 进程还在但段没挂上**。")
     _y[0] += 8
 
 
@@ -2219,18 +2227,26 @@ def mc_traffic_row():
 
 def mc_eviction_row():
     ts("驱逐速率(keys/s)",
-       [(mc_rate("master_evicted_key_count"), "驱逐 keys/s(全部)"),
+       [(mc_rate("master_evicted_key_count"), "驱逐 keys/s(各层合计)"),
         (mc_rate("master_evicted_key_count_mem"), "其中 DRAM 层")],
        w=8, x=0, minv=0,
        desc="**池子满了靠驱逐腾地方,所以这里长期不为 0 是正常的。**"
-            "两条线重合 = 驱逐全部发生在 DRAM 层(实测 cpu-10 即如此),盘上那层没有单独驱逐。"
+            "⚠️ **两条线重合不代表「只有 DRAM 在驱逐」,要先看这套部署有没有远端层。**"
+            "不带后缀的那条是**各层之和**:每层驱逐时都会同时加它和自己那条带后缀的"
+            "(`_mem` = DRAM 层,`_nof` = NVMe-oF 层),所以 `总量 = mem + nof`。"
+            "**没有 NoF 层的部署上 `_nof` 这个指标根本不存在,总量于是恒等于 `_mem`,两条线完全贴合**"
+            "—— 实测即如此:两者【绝对值】相同(不只是差值为 0,那种比法两边都是 0 也会成立)。"
+            "开了 NoF 层的站点上两条线会分开,**差额就是远端层的驱逐**。"
+            "另外**本地盘副本的回收不在这两条线里**,它是另一套计数器,"
+            "看本行第二排的「盘层驱逐(disk replica)」。"
             "驱逐是「水位触发」而非定时:DRAM 到 95% 或分配失败才会触发一批,"
             "所以曲线天然是锯齿状、不是平滑的。占用率很高却**驱逐为 0** 才是故障信号。" + RATE_NOTE)
     ts("驱逐数据量(bytes/s)",
-       [(mc_rate("master_evicted_size_bytes"), "驱逐字节/s(全部)"),
+       [(mc_rate("master_evicted_size_bytes"), "驱逐字节/s(各层合计)"),
         (mc_rate("master_evicted_size_bytes_mem"), "其中 DRAM 层")],
        unit="Bps", w=8, x=8, minv=0,
-       desc="驱逐掉的数据量(两条线同样会因为驱逐都在 DRAM 层而重合)。和上面的 keys/s 一起能看出平均对象大小;"
+       desc="驱逐掉的数据量(同样是各层之和 vs DRAM 层;没有 NoF 层的部署上两条贴合,原因见左图)。"
+            "和上面的 keys/s 一起能看出平均对象大小;"
             "数量级异常变化(比如突然只驱逐很小的对象)通常意味着写入的 KV 块形态变了。" + RATE_NOTE)
     ts("驱逐失败 / offload 失败",
        [(mc_rate("master_successful_evictions_total"), "驱逐批次/s(成功)"),
@@ -2245,10 +2261,42 @@ def mc_eviction_row():
             "以及最终后果 —— 申请写时因没有空间被直接拒绝。"
             "拒写占写入比例过高 = 告警 `MooncakeAllocFailuresHigh`(15m)。" + RATE_NOTE)
     _y[0] += 8
+    # The disk tier evicts on its own counter, which none of the panels above
+    # touch: master_evicted_key_count is the sum across eviction TIERS (_mem, _nof),
+    # and reclaiming a disk replica is not an eviction of the object, so it never
+    # appears there whatever tiers a deployment runs. Measured on this cluster 2026-12-31:
+    # 9.30/s with the file pool at 89%, then exactly 0 once the pool dropped to
+    # 28% by adding nine stores, while the key-count series was unchanged at 0
+    # difference throughout. The two masters' counters stood in the millions at
+    # that point, so the metric has long been recording.
+    # Rates are summed ungated like every other counter here: the standby's
+    # rate() is 0, so it adds nothing.
+    ts("盘层驱逐(disk replica)",
+       [(mc_rate("master_evict_disk_replica_requests_total"), "回收批次/s"),
+        (mc_rate("master_evict_disk_replica_failures_total"), "其中失败的批次/s")],
+       w=8, x=0, minv=0,
+       desc="**盘(file)池满了之后回收磁盘副本的速率** —— 和左上两张图是两套独立计数器:"
+            "那两张数的是【对象被驱逐】(按层分 `_mem` / `_nof`),这里数的是【磁盘副本被回收】"
+            "—— 通常对象本身还活着,只是少了盘上那份拷贝;盘副本是最后一份时对象才会一起消失。"
+            "两边口径不同,不可相加也不可相减。"
+            "**0 不是故障**:盘池有余量时本来就不需要回收。真正要看的是它和「池占用率」里"
+            "文件池那条线的组合 —— 占用贴在水位线上且这里持续不为 0,说明盘层在高速周转,"
+            "副本常常还没被读回就被丢掉,引擎侧表现为 L3 命中率下降、TTFT 变长;"
+            "这时候该加盘,不是调参数。实测 2026-12-31 本集群扩容前后:"
+            "文件池 89% 时约 9 批/s,把 store 数加到三倍、占用降到 28% 后稳定为 0。"
+            "⚠️ **两条都是「批」不是「副本」**:请求计数器每次 `BatchEvictDiskReplica` 调用加一,"
+            "失败计数器在「这一批里有任意一个 key 失败」时加一 —— 一批可以裹挟很多 key,"
+            "所以这里的数值和真实副本数没有固定比例,**不要当副本数读**(和左侧那张图同样的批次/keys 陷阱)。"
+            "**而且失败里混着良性情况**:索引先一步把对象丢掉、store 的回收请求才到,"
+            "master 返回 `OBJECT_NOT_FOUND` 并计一次失败,但它自己把这种情况记在 INFO 级别 —— 是竞态不是故障。"
+            "所以**判据是比例不是绝对值**:实测一次突发为半小时内 304 个失败批次 / 7614 个请求批次"
+            "(峰值比例 0.107),全部来自这个竞态;而真正坏掉的 store(盘坏、挂载掉、offload 线程卡死)"
+            "是**每一批都失败**,比例会高得多 —— 配套告警(本站点若部署了)同样按比例判定,不看绝对值。"
+            + RATE_NOTE)
     ts("失败绝对量(items/s)",
        [(RD_FAIL, "读失败 items/s"), (WR_FAIL, "写失败 items/s"),
         (mc_rate("master_put_start_object_already_exists_total"), "对象已存在/s(非错误)")],
-       w=8, x=0, minv=0,
+       w=8, x=8, minv=0,
        desc="失败率在低流量时会被放大(一条失败 / 两条请求 = 50%),所以配一张绝对量。"
             "「对象已存在」是幂等重写,**不是错误**,放在这里只是因为它常被误读成失败。" + RATE_NOTE)
     _y[0] += 8
