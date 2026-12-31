@@ -301,20 +301,46 @@ spec:
         # max would hold that stale 4 and hide a real drop on the leader; the key-count gate drops
         # the demoted master from both. With no master holding keys the term is empty and cannot
         # fire; MooncakeIndexWiped owns that state, and the offline-clients branch stays ungated.
+        # Absolute, not proportional. This was "< 0.8 * the 1h peak", which silently loses
+        # sensitivity as the cluster grows: with four store workers 20% meant one of them, but
+        # after an expansion to thirteen it takes three leaving to fire, so two can go quietly,
+        # with nobody woken.
+        #
+        # The baseline is the 90th percentile of a 5-minute MEAN, not the max of raw samples,
+        # and both parts of that matter.
+        #
+        # Not the max: it is a sticky high-water mark, and a restart briefly shows BOTH the new
+        # registration and the old one whose liveness record has not expired (client_ttl 30s).
+        # That bump to n+1 pins a max baseline there for a full hour, leaving the healthy steady
+        # state one below it, so the rule fires for most of an hour on a gain.
+        #
+        # Not raw samples either: a percentile only discards a bump while few enough samples
+        # carry it. At [1h:1m] p90 is the 54th of 61 sorted values, so about seven bumped
+        # samples move it, and rolling the whole store tier within an hour produces roughly one
+        # bumped sample per worker. A tier of thirteen sits right at that limit and a larger one
+        # passes it -- the rule would then fire on a rolling restart, the very case it is meant
+        # to tolerate. Averaging over 5m first turns each bump into +0.2 for five samples, which
+        # the "- 1" cannot reach however many restarts land in the hour, while a worker that
+        # actually leaves moves the mean by a whole unit and takes the percentile with it.
+        #
+        # KNOWN LIMIT: this says "a worker left within the hour", not "a worker is missing". The
+        # percentile follows the new level after roughly 54 minutes and the alert resolves even
+        # if the worker never returns. MooncakeCapacityDrop does not cover that either: it needs
+        # a 10% fall, and one worker of thirteen is 7.7%. A persistently missing worker is a gap.
         - alert: MooncakeClientsLost
           expr: |
             max(master_client_liveness_offline_clients{job="mooncake-master"}) > 0
             or
             (
               max(master_active_clients{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)
-                < 0.8 * max_over_time(max(master_active_clients{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)[1h:1m])
+                <= quantile_over_time(0.9, avg_over_time(max(master_active_clients{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)[5m:1m])[1h:1m]) - 1
             and min_over_time(min(up{job="mooncake-master"})[1h:1m]) > 0
             )
           for: 10m
           labels: {severity: warning, channel: infra}
           annotations:
             summary: "Mooncake lost clients (engines or stores)"
-            description: "A client is marked offline, or active clients fell more than 20% within 1h."
+            description: "A client is marked offline, or at least one fewer client than the hour's usual count."
 
         # The disk tier can drop to zero after a master failover, when the new leader does not
         # learn the stores' disk capacity. A demoted master keeps exporting its old disk capacity
@@ -362,6 +388,43 @@ spec:
           annotations:
             summary: "Mooncake rejects {{ $value | humanizePercentage }} of offload writes for lack of space"
             description: "Eviction is not keeping up. Check pool occupancy and whether a store segment is missing."
+
+        # Reclaiming a disk replica is how the file pool makes room while the object itself stays
+        # live, and it is counted apart from object eviction: it does not appear in
+        # master_evicted_key_count, nor in the alloc-failure ratio above, because a write whose
+        # replica cannot be reclaimed is not refused -- it simply loses the copy on disk. So this
+        # failure mode is silent in every other rule here, and the symptom reaching users is
+        # indirect: fewer replicas survive to be read back, the hit rate falls and TTFT rises.
+        #
+        # A RATIO, not a count, because the failure counter conflates two very different things.
+        # The master returns OBJECT_NOT_FOUND when the index already dropped the object before
+        # the store's reclaim request arrived -- a benign race, which the master itself logs at
+        # INFO -- and that counts as a failure. Both counters are also per BATCH, not per replica:
+        # the request counter increments once per BatchEvictDiskReplica call, and the failure
+        # counter once per batch in which any single key failed. So a cluster evicting hard
+        # produces a steady trickle of failing batches with nothing wrong.
+        #
+        # Measured on a production cluster: a burst of 304 failing batches against 7614 requests
+        # in half an hour, peaking at a ratio of 0.107, entirely from that race. "Any failure,
+        # sustained" would have paged for it. A store that genuinely cannot reclaim -- dead disk,
+        # lost mount, stuck offload thread -- fails every batch it is asked for, so the ratio is
+        # what separates the two.
+        #
+        # LIMIT, deliberately accepted: there is no per-store label on these counters, so one
+        # broken worker out of n is diluted to roughly 1/n and may stay under the threshold. This
+        # rule catches a widespread failure, not a single bad disk; the dashboard panel is where
+        # a single one shows up. `for: 30m` is what the benign bursts cannot outlast -- the one
+        # measured ran 19 minutes.
+        - alert: MooncakeDiskReplicaEvictionFailing
+          expr: |
+            sum(rate(master_evict_disk_replica_failures_total{job="mooncake-master"}[10m]))
+              / sum(rate(master_evict_disk_replica_requests_total{job="mooncake-master"}[10m])) > 0.25
+            and sum(rate(master_evict_disk_replica_requests_total{job="mooncake-master"}[10m])) > 0.05
+          for: 30m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake fails {{ $value | humanizePercentage }} of disk-replica reclaim batches"
+            description: "Stores cannot free space on the file pool: check for a failed disk, a lost mount or a stuck offload thread. Writes still succeed, so nothing else alerts; the effect is a falling hit rate. Counted per batch, and a benign index race also lands here, which is why this is a ratio."
 
     # Only when the oplog is in use: see "Two deployment modes" above for the gate.
     - name: mooncake-l3.oplog
