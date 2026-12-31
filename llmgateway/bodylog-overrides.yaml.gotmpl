@@ -6,7 +6,20 @@
 {{- if not $g.hostPath }}{{ fail (printf "llmGateway.hostPath is empty for environment %q. kubelet creates whatever path it is given, so this fails as an empty capture, not as an error." .Environment.Name) }}{{ end }}
 
 image:
-  repository: {{ .Values.registry }}/bodylog-listener
+  # Default: <registry>/bodylog-listener, tagged from Chart.appVersion, which is what
+  # an offline site wants -- every image in its own registry, nothing to reach for.
+  # A site that has to run an image its charts do not pin yet can name one in
+  # environments/<env>.yaml under llmGateway.bodylogImage; without that key this
+  # renders exactly as before.
+  #
+  # Either half may be set on its own. A tag by itself keeps the configured registry,
+  # so that registry has to hold the version named: a tag it does not have is an
+  # ImagePullBackOff the next time the pod is replaced, which is not when anyone is
+  # looking.
+  repository: {{ dig "bodylogImage" "repository" (printf "%s/bodylog-listener" .Values.registry) $g }}
+{{- with dig "bodylogImage" "tag" "" $g }}
+  tag: {{ . | quote }}
+{{- end }}
 exporter:
   openrestyPoll:
     url: http://openresty:8080
