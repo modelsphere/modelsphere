@@ -216,12 +216,12 @@
     {
       "type": "timeseries",
       "id": 5,
-      "title": "客户端在线数(store worker + 引擎)",
+      "title": "客户端在线数(store worker)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "**这是 worker(store 节点)和引擎客户端的唯一在线视图** —— 它们不暴露自己的 scrape 目标,只在 master 这里登记。`active` 掉下来 = 有 store 或引擎掉了,对应告警 `MooncakeClientsLost`(10m,比 1h 前的峰值少 >20%)。`suspected` 是心跳超时但还没判死的中间态,持续不为 0 说明网络抖或 store 卡住。「segment 段数」是分配器看到的 DRAM 段数量(每个 store 可贡献多段),它和 `active` 一起才能区分「store 进程还在但段掉了」与「整个 store 不见了」。",
+      "description": "**这是 store 节点的唯一在线视图** —— 它们不暴露自己的 scrape 目标,只在 master 这里登记。⚠️ **引擎不在这张图里**:master 只登记【挂了段】的客户端,而引擎是纯读写方(`global_segment_size: \"0\"`),不贡献段,所以一个都不计入。实测 2026-12-31 扩容:store 从 4 个加到 13 个时本图从 4 跳到 13,而同期 5 台引擎(b300-81~85)确实连着 master(引擎 pod 到 leader:50051 有 9 条 ESTAB 连接),数字却没变过;心跳速率也等于 store 数(Clients=5 时 `Ping=5.00/s`)。要看引擎在不在,用下方「引擎侧 L3 吞吐」那张图。`active` 掉下来 = 有 store 掉了,对应告警 `MooncakeClientsLost`(10m,比 1h 前的峰值少 >20%)。`suspected` 是心跳超时但还没判死的中间态,持续不为 0 说明网络抖或 store 卡住。「segment 段数」是分配器看到的 DRAM 段数量(每个 store 可贡献多段),它和 `active` 一起才能区分「store 进程还在但段掉了」与「整个 store 不见了」—— 两者相等是常态,实测 13/13。",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -974,7 +974,7 @@
     },
     {
       "type": "row",
-      "id": 23,
+      "id": 24,
       "title": "明细:驱逐与失败绝对量",
       "collapsed": true,
       "gridPos": {
@@ -992,7 +992,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "description": "**池子满了靠驱逐腾地方,所以这里长期不为 0 是正常的。**两条线重合 = 驱逐全部发生在 DRAM 层(实测 cpu-10 即如此),盘上那层没有单独驱逐。驱逐是「水位触发」而非定时:DRAM 到 95% 或分配失败才会触发一批,所以曲线天然是锯齿状、不是平滑的。占用率很高却**驱逐为 0** 才是故障信号。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+          "description": "**池子满了靠驱逐腾地方,所以这里长期不为 0 是正常的。**⚠️ 这两条线**只统计 DRAM 层**,盘层不在其中 —— `master_evicted_key_count` 数的是【从索引里淘汰的 key】,盘副本被回收走的是另一套计数器,不计入。所以两条线恒久重合(实测 1m/15m/1h 三个窗口下差值都是 0),**不能**据此推断盘层没在驱逐;盘层看本行第二排的「盘层驱逐(disk replica)」。驱逐是「水位触发」而非定时:DRAM 到 95% 或分配失败才会触发一批,所以曲线天然是锯齿状、不是平滑的。占用率很高却**驱逐为 0** 才是故障信号。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
           "gridPos": {
             "h": 8,
             "w": 8,
@@ -1052,7 +1052,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "description": "驱逐掉的数据量(两条线同样会因为驱逐都在 DRAM 层而重合)。和上面的 keys/s 一起能看出平均对象大小;数量级异常变化(比如突然只驱逐很小的对象)通常意味着写入的 KV 块形态变了。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+          "description": "驱逐掉的数据量(同样只含 DRAM 层,所以两条线恒久重合,原因见左图)。和上面的 keys/s 一起能看出平均对象大小;数量级异常变化(比如突然只驱逐很小的对象)通常意味着写入的 KV 块形态变了。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
           "gridPos": {
             "h": 8,
             "w": 8,
@@ -1185,6 +1185,66 @@
         {
           "type": "timeseries",
           "id": 22,
+          "title": "盘层驱逐(disk replica)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "description": "**盘(file)池满了之后回收磁盘副本的速率** —— 和左上两张图是两套独立计数器,那两张只含 DRAM 层,这里才是盘层,两边数字不可相加也不可相减。**0 不是故障**:盘池有余量时本来就不需要回收。真正要看的是它和「池占用率」里文件池那条线的组合 —— 占用贴在水位线上且这里持续不为 0,说明盘层在高速周转,副本常常还没被读回就被丢掉,引擎侧表现为 L3 命中率下降、TTFT 变长;这时候该加盘,不是调参数。实测 2026-12-31 本集群扩容前后:文件池 89% 时为 9.3/s,加到 13 个 store、占用降到 28% 后稳定为 0。「驱逐失败」平时速率为 0,但**累计量并不是 0**(实测 gw14 历史累计 301 次、gw13 8 次),所以偶发几次不必紧张;**持续不为 0** 才说明 store 侧回收路径出问题(盘坏、挂载掉、offload 线程卡死)。  ⏱ 速率窗口 = $__rate_interval(随所选时间范围自适应,下限 2m)。写死窗口在长时间范围下每个点只覆盖步长里的一小段、其余时间不被采样,实测 7 天视图偏高 52%。代价:①短范围窗口反而变大(1m→2m),3 小时视图峰值实测 -23%,短突发会显得矮;②长范围查询慢约 2 倍;③窗口随面板像素宽度变 —— 同一面板全屏和缩小时数值会不同,截图对不上。「服务健康总览」表和告警规则仍用固定 5m(比阈值的口径必须稳定),与本图数值对不上是正常的。",
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 0,
+            "y": 37
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(rate(master_evict_disk_replica_requests_total{job=\"mooncake-master\"}[$__rate_interval]))",
+              "legendFormat": "盘副本驱逐/s",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "sum(rate(master_evict_disk_replica_failures_total{job=\"mooncake-master\"}[$__rate_interval]))",
+              "legendFormat": "盘副本驱逐失败/s",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 12,
+                "showPoints": "never",
+                "lineWidth": 1
+              },
+              "min": 0
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          }
+        },
+        {
+          "type": "timeseries",
+          "id": 23,
           "title": "失败绝对量(items/s)",
           "datasource": {
             "type": "prometheus",
@@ -1194,7 +1254,7 @@
           "gridPos": {
             "h": 8,
             "w": 8,
-            "x": 0,
+            "x": 8,
             "y": 37
           },
           "targets": [
@@ -1255,7 +1315,7 @@
     },
     {
       "type": "row",
-      "id": 28,
+      "id": 29,
       "title": "明细:HA / oplog / etcd",
       "collapsed": true,
       "gridPos": {
@@ -1267,7 +1327,7 @@
       "panels": [
         {
           "type": "timeseries",
-          "id": 24,
+          "id": 25,
           "title": "etcd 健康(HA 的地基)",
           "datasource": {
             "type": "prometheus",
@@ -1336,7 +1396,7 @@
         },
         {
           "type": "timeseries",
-          "id": 25,
+          "id": 26,
           "title": "oplog(主备复制)",
           "datasource": {
             "type": "prometheus",
@@ -1414,7 +1474,7 @@
         },
         {
           "type": "timeseries",
-          "id": 26,
+          "id": 27,
           "title": "standby 追赶情况",
           "datasource": {
             "type": "prometheus",
@@ -1483,7 +1543,7 @@
         },
         {
           "type": "timeseries",
-          "id": 27,
+          "id": 28,
           "title": "etcd 存储水位",
           "datasource": {
             "type": "prometheus",
