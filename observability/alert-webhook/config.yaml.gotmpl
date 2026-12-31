@@ -13,6 +13,39 @@ routing:
   - alertname:
     - KubeProxyDown
     - etcdInsufficientMembers
+  # Noise, not a fault: a container hitting its CPU quota is what a quota is for,
+  # and every console replica reports it continuously. Measured on one cluster:
+  # 4 of its 18 firing alerts, all from the same deployment, all day. `ignore` is
+  # global, so this mutes the alert everywhere, including workloads where
+  # throttling would be a real symptom -- no such workload runs here yet.
+  - alertname:
+    - CPUThrottlingHigh
+  # Our own alerts declare their group with a `channel` label and are routed by it
+  # first. Everything the two `channel` routes do not claim -- the alerts
+  # kube-prometheus-stack ships, which carry no channel, and anything whose
+  # channel is neither of those two -- goes to the infra group.
+  #
+  # Routes are first-match: one without `continue` ends the walk, so an alert a
+  # `channel` route claims never reaches the catch-all.
+  #
+  # The last route is the catch-all. It has to name a label rather than be empty:
+  # an empty `match` is rejected (it would match everything in an `ignore` entry
+  # too, which is why), and `status` is the one key every alert in a payload
+  # carries, with only those two values. The matcher does read it: it looks
+  # `status` up on the alert itself, and every other key under `labels`.
+  #
+  # Before this, the catch-all's place was held by a hand-written list of
+  # namespaces, and an alert from a namespace outside it was dropped: the app
+  # answers Alertmanager 200 either way, so the loss showed up only in its own log
+  # (`"dropped":N`). The list had aged into the namespaces of the clusters that
+  # existed when it was written. Measured on two clusters built in December, it
+  # was the sole claimant of 0 and 1 alert respectively, while 4 and 8 alerts
+  # reached no route at all -- `rook-ceph` on both, and `KubePodNotReady` for a
+  # model's own pods on one of them.
+  #
+  # So the default is now "forward" rather than "drop". Failing that way is
+  # noisy, and noise can be seen and silenced in `ignore` above; failing the
+  # other way is a missing page nobody notices.
   routes:
   - match:
       channel:
@@ -23,37 +56,9 @@ routing:
       - infra
     to: infra
   - match:
-      severity:
-      - critical
-    to: infra
-  - match:
-      namespace:
-      - cert-manager
-      - node-problem-detector
-      - cilium-secrets
-      - default
-      - gateway-secrets
-      - gpu-operator
-      - kimi
-      - kube-node-lease
-      - kube-public
-      - kube-system
-      - llm-route
-      - llm-scaler
-      - llmscaleoperator-system
-      - lws-system
-      - modelforge
-      - modelforge-01-glm
-      - modelforge-02-kimi
-      - minimax-h3
-      - volcano-system
-      - monitoring
-      - nvidia-network-operator
-      - rdma-injector
-    to: infra
-  - match:
-      alertname:
-      - KubeNodeNotReady
+      status:
+      - firing
+      - resolved
     to: infra
   upstreams:
   - msgPrefix: {{ .Values.name }} Kubernetes
