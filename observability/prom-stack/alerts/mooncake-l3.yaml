@@ -301,20 +301,27 @@ spec:
         # max would hold that stale 4 and hide a real drop on the leader; the key-count gate drops
         # the demoted master from both. With no master holding keys the term is empty and cannot
         # fire; MooncakeIndexWiped owns that state, and the offline-clients branch stays ungated.
+        # Absolute, not proportional. This was "< 0.8 * the 1h peak", which silently loses
+        # sensitivity as the cluster grows: with four store workers 20% meant one of them, but
+        # after an expansion to thirteen the same rule tolerates three going away -- two whole
+        # machines' worth of cache disappearing with nobody woken. The count only moves when a
+        # worker joins or leaves, so there is no normal jitter for a tight threshold to trip on,
+        # and `for: 10m` already covers a restart. Growth is safe: the 1h peak rises with the
+        # cluster, and gaining clients never satisfies a "fewer than" test.
         - alert: MooncakeClientsLost
           expr: |
             max(master_client_liveness_offline_clients{job="mooncake-master"}) > 0
             or
             (
               max(master_active_clients{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)
-                < 0.8 * max_over_time(max(master_active_clients{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)[1h:1m])
+                <= max_over_time(max(master_active_clients{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)[1h:1m]) - 1
             and min_over_time(min(up{job="mooncake-master"})[1h:1m]) > 0
             )
           for: 10m
           labels: {severity: warning, channel: infra}
           annotations:
             summary: "Mooncake lost clients (engines or stores)"
-            description: "A client is marked offline, or active clients fell more than 20% within 1h."
+            description: "A client is marked offline, or at least one fewer client than the 1h peak."
 
         # The disk tier can drop to zero after a master failover, when the new leader does not
         # learn the stores' disk capacity. A demoted master keeps exporting its old disk capacity
@@ -362,6 +369,27 @@ spec:
           annotations:
             summary: "Mooncake rejects {{ $value | humanizePercentage }} of offload writes for lack of space"
             description: "Eviction is not keeping up. Check pool occupancy and whether a store segment is missing."
+
+        # Reclaiming a disk replica is how the file pool makes room while the object itself stays
+        # live, and it is counted apart from object eviction: it does not appear in
+        # master_evicted_key_count, nor in the alloc-failure ratio above, because a write whose
+        # replica cannot be reclaimed is not refused -- it simply loses the copy on disk. So this
+        # failure mode is silent in every other rule here, and the symptom reaching users is
+        # indirect: fewer replicas survive to be read back, the L3 hit rate falls and TTFT rises.
+        #
+        # The threshold is "any failure, sustained". Failures sit at exactly zero in normal
+        # operation, so a rate above zero is already abnormal, and `for: 15m` is what separates a
+        # brief burst from a store that has stopped reclaiming. A real burst of a few hundred
+        # failures inside half an hour, seen on a production cluster, would have fired this and
+        # did not reach anyone.
+        - alert: MooncakeDiskReplicaEvictionFailing
+          expr: |
+            sum(rate(master_evict_disk_replica_failures_total{job="mooncake-master"}[10m])) > 0
+          for: 15m
+          labels: {severity: warning, channel: infra}
+          annotations:
+            summary: "Mooncake cannot reclaim disk replicas ({{ $value | printf \"%.2f\" }}/s failing)"
+            description: "A store is failing to free space on its file pool: check the store nodes for a failed disk, a lost mount, or a stuck offload thread. Writes still succeed, so nothing else alerts; the effect shows up as a falling L3 hit rate."
 
     # Only when the oplog is in use: see "Two deployment modes" above for the gate.
     - name: mooncake-l3.oplog
