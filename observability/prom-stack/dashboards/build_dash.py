@@ -2227,7 +2227,7 @@ def mc_traffic_row():
 
 def mc_eviction_row():
     ts("驱逐速率(keys/s)",
-       [(mc_rate("master_evicted_key_count"), "索引淘汰 keys/s(不含盘副本)"),
+       [(mc_rate("master_evicted_key_count"), "驱逐 keys/s(各层合计)"),
         (mc_rate("master_evicted_key_count_mem"), "其中 DRAM 层")],
        w=8, x=0, minv=0,
        desc="**池子满了靠驱逐腾地方,所以这里长期不为 0 是正常的。**"
@@ -2242,7 +2242,7 @@ def mc_eviction_row():
             "驱逐是「水位触发」而非定时:DRAM 到 95% 或分配失败才会触发一批,"
             "所以曲线天然是锯齿状、不是平滑的。占用率很高却**驱逐为 0** 才是故障信号。" + RATE_NOTE)
     ts("驱逐数据量(bytes/s)",
-       [(mc_rate("master_evicted_size_bytes"), "索引淘汰字节/s(不含盘副本)"),
+       [(mc_rate("master_evicted_size_bytes"), "驱逐字节/s(各层合计)"),
         (mc_rate("master_evicted_size_bytes_mem"), "其中 DRAM 层")],
        unit="Bps", w=8, x=8, minv=0,
        desc="驱逐掉的数据量(同样是各层之和 vs DRAM 层;没有 NoF 层的部署上两条贴合,原因见左图)。"
@@ -2262,8 +2262,9 @@ def mc_eviction_row():
             "拒写占写入比例过高 = 告警 `MooncakeAllocFailuresHigh`(15m)。" + RATE_NOTE)
     _y[0] += 8
     # The disk tier evicts on its own counter, which none of the panels above
-    # touch: master_evicted_key_count covers index evictions only, so disk
-    # replica reclaim never appears there. Measured on this cluster 2026-12-31:
+    # touch: master_evicted_key_count is the sum across eviction TIERS (_mem, _nof),
+    # and reclaiming a disk replica is not an eviction of the object, so it never
+    # appears there whatever tiers a deployment runs. Measured on this cluster 2026-12-31:
     # 9.30/s with the file pool at 89%, then exactly 0 once the pool dropped to
     # 28% by adding nine stores, while the key-count series was unchanged at 0
     # difference throughout. The two masters' counters stood in the millions at
@@ -2290,7 +2291,7 @@ def mc_eviction_row():
             "master 返回 `OBJECT_NOT_FOUND` 并计一次失败,但它自己把这种情况记在 INFO 级别 —— 是竞态不是故障。"
             "所以**判据是比例不是绝对值**:实测一次突发为半小时内 304 个失败批次 / 7614 个请求批次"
             "(峰值比例 0.107),全部来自这个竞态;而真正坏掉的 store(盘坏、挂载掉、offload 线程卡死)"
-            "是**每一批都失败**,比例会高得多。告警 `MooncakeDiskReplicaEvictionFailing` 即按比例判定。"
+            "是**每一批都失败**,比例会高得多 —— 配套告警(本站点若部署了)同样按比例判定,不看绝对值。"
             + RATE_NOTE)
     ts("失败绝对量(items/s)",
        [(RD_FAIL, "读失败 items/s"), (WR_FAIL, "写失败 items/s"),
