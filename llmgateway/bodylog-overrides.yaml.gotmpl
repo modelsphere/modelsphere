@@ -12,9 +12,10 @@ image:
   # environments/<env>.yaml under llmGateway.bodylogImage; without that key this
   # renders exactly as before.
   #
-  # Set the tag only together with the repository. A tag naming a version the
-  # configured registry does not hold is an ImagePullBackOff the next time the pod is
-  # replaced, which is not when anyone is looking.
+  # Either half may be set on its own. A tag by itself keeps the configured registry,
+  # so that registry has to hold the version named: a tag it does not have is an
+  # ImagePullBackOff the next time the pod is replaced, which is not when anyone is
+  # looking.
   repository: {{ dig "bodylogImage" "repository" (printf "%s/bodylog-listener" .Values.registry) $g }}
 {{- with dig "bodylogImage" "tag" "" $g }}
   tag: {{ . | quote }}

@@ -523,9 +523,20 @@ llmGateway:
   #     repository: registry.example.com/bodylog-exporter
   #     tag: "0.2.18"
   #
+  # Either half may be set on its own. A tag by itself keeps the configured registry,
+  # which then has to hold the version named, or the next pod replacement is an
+  # ImagePullBackOff.
+  #
   # Keep the tag equal to what is deployed. helm applies server-side, so a render
   # that differs from a field another manager owns (anything set with `kubectl set
-  # image`, for one) fails the upgrade and leaves the release half-applied.
+  # image`, for one) fails the upgrade and leaves the release half-applied. Set the
+  # live value first, then sync, so the two agree and apply shares the field instead
+  # of conflicting over it.
+  #
+  # `helmfile apply` is no guard here: its diff compares the render against the live
+  # objects, so when the live value already matches it reports nothing and skips the
+  # upgrade, leaving helm's stored record naming the old image. `helmfile sync` is
+  # what updates that record.
 
   # The key swissd sends when it calls openresty, for a site that turned
   # authentication on (openresty.secret.create or .existingSecret; with neither,
