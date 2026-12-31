@@ -327,6 +327,13 @@ spec:
         - alert: LLMSilentTruncation
           expr: |
             sum by(service)(increase(bodylog_finish_reason_total{finish_reason="none",service!="unknown"}[1m])) > 10
+          # Four consecutive evaluations at this group's 30s interval. A single minute over
+          # the threshold is usually a cluster of client disconnects, which is worth a graph
+          # and not a page; sustained truncation is the thing to wake someone for. An engine
+          # that dies takes every in-flight stream with it in one second, so it produces one
+          # elevated minute and would no longer fire here -- LLMPodRestarted covers that, and
+          # it has no `for` of its own.
+          for: 2m
           labels:
             severity: warning
             channel: business
