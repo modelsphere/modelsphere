@@ -154,10 +154,15 @@ sc("disk replica reclaim failing", {a("master_evict_disk_replica_failures_total"
 # The benign index race at the ratio measured on a production cluster (304 failing
 # batches against 7614 requests, about 4%). Must NOT fire: "any failure" would have.
 sc("disk replica benign race trickle", {a("master_evict_disk_replica_failures_total"): ("c", 24)})
-# A worker restart shows the new registration before the old liveness record expires,
-# so the count bumps to n+1 and settles back. A max-based baseline would hold that
-# peak for an hour and fire a loss alert on a gain; p90 must not.
-sc("client count bumps on restart then settles", {a("master_active_clients"): 5})
+# A restart is a SPIKE, not a new level: the count shows n+1 while the old liveness
+# record lingers, then settles. A constant n+1 would be silent under any baseline and
+# would test nothing, so this uses a raw series. Rolled thirteen times within the hour,
+# which is where a raw p90 baseline tips over and starts alerting on the gain.
+sc("store tier rolled, count spikes each time",
+   series=dict(base(True), **{a("master_active_clients"):
+       "raw:4x60 " + "5 4x3 " * 13 + "4x30"}))
+# Losing exactly one worker is the behaviour this PR adds: 20% used to be needed.
+sc("one worker leaves", {a("master_active_clients"): 3}, ["ClientsLost"])
 # A single-key client (put/get rather than put_batch/get_batch) drives only the non-batch
 # counters. Measured on a live master at ~50 put/s and ~110 get/s: every batch counter stayed
 # at 0 and L3NoTraffic fired, which is why the traffic rules now read both families.

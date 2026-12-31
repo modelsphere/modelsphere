@@ -306,20 +306,34 @@ spec:
         # after an expansion to thirteen it takes three leaving to fire, so two can go quietly,
         # with nobody woken.
         #
-        # The baseline is the 90th percentile of the last hour, NOT its max. A max is a sticky
-        # high-water mark, and a restart briefly shows BOTH the new registration and the old one
-        # whose liveness record has not expired yet (client_ttl is 30s). That one-sample bump to
-        # n+1 would pin the baseline there for a full hour, leaving the healthy steady state one
-        # below it and firing this alert for most of that hour -- a gain producing a loss alert.
-        # At 1m resolution a 30s bump is one sample in sixty, which p90 discards, while a worker
-        # that actually leaves moves every subsequent sample and so moves p90 with it.
+        # The baseline is the 90th percentile of a 5-minute MEAN, not the max of raw samples,
+        # and both parts of that matter.
+        #
+        # Not the max: it is a sticky high-water mark, and a restart briefly shows BOTH the new
+        # registration and the old one whose liveness record has not expired (client_ttl 30s).
+        # That bump to n+1 pins a max baseline there for a full hour, leaving the healthy steady
+        # state one below it, so the rule fires for most of an hour on a gain.
+        #
+        # Not raw samples either: a percentile only discards a bump while few enough samples
+        # carry it. At [1h:1m] p90 is the 54th of 61 sorted values, so about seven bumped
+        # samples move it, and rolling the whole store tier within an hour produces roughly one
+        # bumped sample per worker. A tier of thirteen sits right at that limit and a larger one
+        # passes it -- the rule would then fire on a rolling restart, the very case it is meant
+        # to tolerate. Averaging over 5m first turns each bump into +0.2 for five samples, which
+        # the "- 1" cannot reach however many restarts land in the hour, while a worker that
+        # actually leaves moves the mean by a whole unit and takes the percentile with it.
+        #
+        # KNOWN LIMIT: this says "a worker left within the hour", not "a worker is missing". The
+        # percentile follows the new level after roughly 54 minutes and the alert resolves even
+        # if the worker never returns. MooncakeCapacityDrop does not cover that either: it needs
+        # a 10% fall, and one worker of thirteen is 7.7%. A persistently missing worker is a gap.
         - alert: MooncakeClientsLost
           expr: |
             max(master_client_liveness_offline_clients{job="mooncake-master"}) > 0
             or
             (
               max(master_active_clients{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)
-                <= quantile_over_time(0.9, max(master_active_clients{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)[1h:1m]) - 1
+                <= quantile_over_time(0.9, avg_over_time(max(master_active_clients{job="mooncake-master"} and on(instance) master_key_count{job="mooncake-master"} > 0)[5m:1m])[1h:1m]) - 1
             and min_over_time(min(up{job="mooncake-master"})[1h:1m]) > 0
             )
           for: 10m
