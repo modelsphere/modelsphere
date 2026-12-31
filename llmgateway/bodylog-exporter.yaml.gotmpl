@@ -14,7 +14,15 @@ image:
   # version are the same number. They were until chart 0.3.0,
   # which changed only a value (the ModelRoute API group) and kept appVersion 0.2.6;
   # the stack then asked Docker Hub for bodylog-exporter:0.3.0, which does not exist.
-  repository: {{ .Values.registry }}/bodylog-exporter
+  #
+  # A site may still name an image explicitly, under llmGateway.bodylogExporterImage.
+  # That is not the mistake described above: it states an image version literally
+  # rather than deriving it from the chart version. Without the key this renders as
+  # before.
+  repository: {{ dig "bodylogExporterImage" "repository" (printf "%s/bodylog-exporter" .Values.registry) $g }}
+{{- with dig "bodylogExporterImage" "tag" "" $g }}
+  tag: {{ . | quote }}
+{{- end }}
 listener:
   service: bodylog
 nodeSelector:
