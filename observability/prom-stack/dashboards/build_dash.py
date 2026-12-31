@@ -2143,10 +2143,11 @@ def mc_health_row():
        w=8, x=16, minv=0,
        desc="**这是 store 节点的唯一在线视图** —— 它们不暴露自己的 scrape 目标,只在 master 这里登记。"
             "⚠️ **引擎不在这张图里**:master 只登记【挂了段】的客户端,而引擎是纯读写方"
-            "(`global_segment_size: \"0\"`),不贡献段,所以一个都不计入。实测 2026-12-31 扩容:"
-            "store 从 4 个加到 13 个时本图从 4 跳到 13,而同期 5 台引擎(b300-81~85)确实连着 master"
-            "(引擎 pod 到 leader:50051 有 9 条 ESTAB 连接),数字却没变过;心跳速率也等于 store 数"
-            "(Clients=5 时 `Ping=5.00/s`)。要看引擎在不在,用下方「引擎侧 L3 吞吐」那张图。"
+            "(`global_segment_size: \"0\"`),不贡献段,所以一个都不计入。一次实测扩容可以佐证:"
+            "store 从 4 个加到 13 个时本图同步从 4 走到 13(**不是 9 → 18**),"
+            "而同期五台引擎全程连着 leader(单个引擎 pod 就持有 9 条到 master 端口的 ESTAB 连接),"
+            "master 的心跳速率也始终等于 store 数而非两者之和。"
+            "要看引擎在不在,用下方「引擎侧 L3 吞吐(tokens/s)」那张图。"
             "`active` 掉下来 = 有 store 掉了,对应告警 `MooncakeClientsLost`(10m,比 1h 前的峰值少 >20%)。"
             "`suspected` 是心跳超时但还没判死的中间态,持续不为 0 说明网络抖或 store 卡住。"
             "「segment 段数」是分配器看到的 DRAM 段数量(每个 store 可贡献多段),它和 `active` 一起才能区分"
@@ -2224,7 +2225,7 @@ def mc_traffic_row():
 
 def mc_eviction_row():
     ts("驱逐速率(keys/s)",
-       [(mc_rate("master_evicted_key_count"), "驱逐 keys/s(全部)"),
+       [(mc_rate("master_evicted_key_count"), "索引淘汰 keys/s(不含盘副本)"),
         (mc_rate("master_evicted_key_count_mem"), "其中 DRAM 层")],
        w=8, x=0, minv=0,
        desc="**池子满了靠驱逐腾地方,所以这里长期不为 0 是正常的。**"
@@ -2235,7 +2236,7 @@ def mc_eviction_row():
             "驱逐是「水位触发」而非定时:DRAM 到 95% 或分配失败才会触发一批,"
             "所以曲线天然是锯齿状、不是平滑的。占用率很高却**驱逐为 0** 才是故障信号。" + RATE_NOTE)
     ts("驱逐数据量(bytes/s)",
-       [(mc_rate("master_evicted_size_bytes"), "驱逐字节/s(全部)"),
+       [(mc_rate("master_evicted_size_bytes"), "索引淘汰字节/s(不含盘副本)"),
         (mc_rate("master_evicted_size_bytes_mem"), "其中 DRAM 层")],
        unit="Bps", w=8, x=8, minv=0,
        desc="驱逐掉的数据量(同样只含 DRAM 层,所以两条线恒久重合,原因见左图)。"
@@ -2259,8 +2260,8 @@ def mc_eviction_row():
     # replica reclaim never appears there. Measured on this cluster 2026-12-31:
     # 9.30/s with the file pool at 89%, then exactly 0 once the pool dropped to
     # 28% by adding nine stores, while the key-count series was unchanged at 0
-    # difference throughout. Counter absolute values at that point were 4607389
-    # (gw13) and 2451698 (gw14), so the metric has long been recording.
+    # difference throughout. The two masters' counters stood in the millions at
+    # that point, so the metric has long been recording.
     # Rates are summed ungated like every other counter here: the standby's
     # rate() is 0, so it adds nothing.
     ts("盘层驱逐(disk replica)",
@@ -2273,14 +2274,15 @@ def mc_eviction_row():
             "文件池那条线的组合 —— 占用贴在水位线上且这里持续不为 0,说明盘层在高速周转,"
             "副本常常还没被读回就被丢掉,引擎侧表现为 L3 命中率下降、TTFT 变长;"
             "这时候该加盘,不是调参数。实测 2026-12-31 本集群扩容前后:"
-            "文件池 89% 时为 9.3/s,加到 13 个 store、占用降到 28% 后稳定为 0。"
-            "「驱逐失败」平时速率为 0,但**累计量并不是 0**:实测 gw14 累计 301 次,"
-            "而且不是长期零星攒出来的 —— 回放整个保留期,301 次**全部发生在 2026-12-23 晚间约 20 分钟内**,"
-            "此后八天一次没涨;同窗口里盘驱逐【请求】照常推进、`master_offload_failed_total` 几乎没动,"
+            "文件池 89% 时约 9/s,把 store 数加到三倍、占用降到 28% 后稳定为 0。"
+            "「驱逐失败」平时速率为 0,但**累计量并不是 0**,而且不是长期零星攒出来的 —— "
+            "实测某台 master 上三百余次失败**全部挤在同一个晚上的半小时之内**,此后八天一次没涨;"
+            "同窗口里盘驱逐【请求】照常推进、`master_offload_failed_total` 几乎没动,"
             "所以当时是「回收在跑但回收请求在失败」,offload 路径本身没事。"
             "成因无从判断:Prometheus 保留期只有 10 天,series 起点就在那次突发的同一天,没有更早的历史可比。"
-            "**所以判据看形状不看绝对值** —— 累计量不为 0 很正常,**速率持续不为 0** 才说明 store 侧"
-            "回收路径出问题(盘坏、挂载掉、offload 线程卡死)。"
+            "**所以判据看形状不看绝对值** —— 累计量不为 0 很正常,"
+            "**「驱逐失败」这条线的速率持续不为 0** 才说明 store 侧回收路径出问题"
+            "(盘坏、挂载掉、offload 线程卡死);上面那条【请求】线持续不为 0 是另一回事,说的是周转快。"
             "⚠️ 目前 `alerts/mooncake-l3.yaml` 里没有任何一条规则盯这个指标,只能靠看这张图。"
             + RATE_NOTE)
     ts("失败绝对量(items/s)",
