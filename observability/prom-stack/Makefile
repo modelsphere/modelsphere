@@ -22,7 +22,7 @@ rules-dry:
 	kubectl apply -f ./alerts/ --dry-run=server
 
 # Unit-test the alert rules against synthetic series -- no cluster involved.
-# Needs promtool (ships with Prometheus) and PyYAML. Not in CI yet: see #130.
+# Needs promtool (ships with Prometheus) and PyYAML.
 rules-test:
 	python3 ./tests/test_rules.py
 
