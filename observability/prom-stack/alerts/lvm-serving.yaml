@@ -90,6 +90,7 @@ spec:
           annotations:
             summary: "h3 最老 {{ $labels.kind }} 任务已 {{ $value | humanizeDuration }}"
             description: "最老 {{ $labels.kind }} 任务(queued=排队中 / running=运行中)年龄超过 1 小时。排队老说明队列消化不动,运行中老说明单任务卡死,先看 SGLang 后端状态。"
+
     # ---------------- h3 占用的 GPU(数据源:DCGM)----------------
     # 为什么只报 h3 的卡、不做全集群规则:LLM 推理的卡显存常年 >90%(KV cache 按
     # mem_fraction_static 预分配,稳态即高位),全集群 ">90%" 的规则会常亮、失去信号
@@ -145,11 +146,21 @@ spec:
         #   · for=2m:差值一旦过 10 会保持到失败滑出窗口(≥10 分钟),2m 只挡单次抓取毛刺。
         # 已知盲区(与 H3 同理):某池 failed series 刚出现(不满 10m)时 offset 取不到值,
         # 首批失败漏报;series 老化后自愈。
+        #
+        # 下面三条 offset 差值告警共有的两个写法,都不是随手写的:
+        #   · job 放在 max by 里面、而不是留给外层 sum 去跨:计数器存在共享 DB,每个上报者
+        #     读到的是同一个值,所以跨 job 该去重而不是相加。若 job 留在内层、外层再跨 job
+        #     sum,同一个池多出第二个 Service 上报时,当前侧会多出它的【整个历史累计值】而
+        #     offset 侧仍只有一个,差值等于那段历史,几乎必然过阈值并持续约 10 分钟。
+        #     外层的 sum 仍有意义 —— 它跨的是 from/to 模型对与错误码,不是副本。
+        #   · 用 X - (X offset 10m) 而不是 increase(X[10m]):这些是稀疏计数器,increase 会
+        #     按窗口外推(窗口内 1 次事件可被放大成数次),点查差值给的是真实新增数。代价是
+        #     两次点查各自吸附到最近样本、窗口不是精确 10 分钟,30s 求值下误差有界。
         - alert: PhanmoviePoolFailuresHigh
           expr: |
-            (sum by (namespace, pool) (max by (namespace, job, pool) (
+            (sum by (namespace, pool) (max by (namespace, pool) (
                phanmovie_pool_jobs_finished_total{namespace="phanmovie-m1", status="failed"}))
-              - sum by (namespace, pool) (max by (namespace, job, pool) (
+              - sum by (namespace, pool) (max by (namespace, pool) (
                phanmovie_pool_jobs_finished_total{namespace="phanmovie-m1", status="failed"} offset 10m)))
               > 10
           for: 2m
@@ -162,7 +173,7 @@ spec:
 
         # 与 H3 相同的 10m 窗口和 >2 阈值,但语义只能是「保留失败数净增」。
         # 注: PhanmoviePoolFailuresHigh 已能提供分池真实新增失败,本规则作为
-        # 全局兑底保留(retained_failures 覆盖所有 pool 合计),两者重叠时优先看分池告警。
+        # 全局兜底保留(retained_failures 覆盖所有 pool 合计),两者重叠时优先看分池告警。
         # Retention 清理会让 Gauge 下降,因此同期发生的新失败可能被清理抵消而漏报。
         - alert: PhanmovieRetainedFailuresIncreased
           expr: |
@@ -195,9 +206,9 @@ spec:
         # 阈值为每池 10 分钟 > 3 次(生产实测 failed 远低于 succeeded,占比极小);持续 10m 拒单次毛刺。
         - alert: PhanmovieEnhancerFallbackFailedHigh
           expr: |
-            (sum by (pool) (max by (namespace, job, pool, from_model, to_model, result) (
+            (sum by (pool) (max by (namespace, pool, from_model, to_model, result) (
                phanmovie_enhancer_fallback_total{namespace="phanmovie-m1", result="failed"}))
-              - sum by (pool) (max by (namespace, job, pool, from_model, to_model, result) (
+              - sum by (pool) (max by (namespace, pool, from_model, to_model, result) (
                phanmovie_enhancer_fallback_total{namespace="phanmovie-m1", result="failed"} offset 10m)))
               > 3
           for: 10m
@@ -212,9 +223,9 @@ spec:
         # 注意这是「尝试次数」(一次任务可多次重试),远大于任务数;阈值起点较宽,观察几天后调优。
         - alert: PhanmovieEnhancerAttemptErrorsHigh
           expr: |
-            (sum by (pool, model) (max by (namespace, job, pool, model, code) (
+            (sum by (pool, model) (max by (namespace, pool, model, code) (
                phanmovie_enhancer_attempt_errors_total{namespace="phanmovie-m1"}))
-              - sum by (pool, model) (max by (namespace, job, pool, model, code) (
+              - sum by (pool, model) (max by (namespace, pool, model, code) (
                phanmovie_enhancer_attempt_errors_total{namespace="phanmovie-m1"} offset 10m)))
               > 20
           for: 15m

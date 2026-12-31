@@ -1959,21 +1959,25 @@ def phanmovie_error_panels():
 
     这些 Counter 由数据库持久化,零值序列常驻上报,可用 rate/increase;
     当前多数序列为 0,空图属正常,不做补 0 伪装。
+
+    三张图都带 interval="10m":描述承诺的是「每点约 10 分钟新增数」,而 $__rate_interval
+    随时间范围缩小 —— 看 1h 时窗口约 2 分钟,窗口里 1 次事件会被外推成 1/120s × 600 ≈ 5。
+    稀疏事件上这个偏差最刺眼,值班的人会照着数字理解。「完成量(每 10 分钟)」同理。
     """
     ts("终态错误(按 code)",
        [('sum by (namespace,pool,code) (rate(max by (namespace,job,pool,stage,model,code) '
          '(phanmovie_task_errors_total{%s})[$__rate_interval:])) * 600' % PHANMOVIE_NS,
          "{{namespace}} {{pool}} {{code}}")],
-       w=12, minv=0,
+       w=12, minv=0, interval="10m",
        desc="任务终态错误(不含 NSFW,后者计入 warning),按错误码聚合;stage(database/enhancer/"
             "executor/gpu)和 model 维度已折叠,需要时用 Explore 按 stage/model 展开。"
-            "E9999 为兑底错误码。每点约表示 10 分钟新增错误数;无错误时各序列为 0 或无数据,属正常。"
+            "E9999 为兜底错误码。每点约表示 10 分钟新增错误数;无错误时各序列为 0 或无数据,属正常。"
             "同池 API 副本先 max 去重。")
     ts("NSFW 拒绝(按模型)",
        [('sum by (namespace,pool,model) (rate(max by (namespace,job,pool,model,code) '
          '(phanmovie_nsfw_rejections_total{%s,code="W1001"})[$__rate_interval:])) * 600' % PHANMOVIE_NS,
          "{{namespace}} {{pool}} {{model}}")],
-       w=12, x=12, minv=0,
+       w=12, x=12, minv=0, interval="10m",
        overrides=[{"matcher": {"id": "byRegexp", "options": ".* kimi-k3.1-pro$"},
                    "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "yellow"}}]}],
        desc="增强模型判定的 NSFW 终态拒绝(code=W1001),任务计入 warning 而非 failed。"
@@ -1988,10 +1992,10 @@ def phanmovie_error_panels():
        [('sum by (namespace,pool,model) (rate(max by (namespace,job,pool,model,code) '
          '(phanmovie_enhancer_attempt_errors_total{%s})[$__rate_interval:])) * 600' % PHANMOVIE_NS,
          "{{pool}} {{model}}"),
-        ('sum by (namespace,pool,result) (rate(max by (namespace,job,pool,from_model,to_model,result) '
+        ('sum by (namespace,pool,to_model,result) (rate(max by (namespace,job,pool,from_model,to_model,result) '
          '(phanmovie_enhancer_fallback_total{%s})[$__rate_interval:])) * 600' % PHANMOVIE_NS,
          "fallback→{{pool}} {{to_model}} {{result}}")],
-       w=24, x=0, minv=0,
+       w=24, x=0, minv=0, interval="10m",
        overrides=[{"matcher": {"id": "byRegexp", "options": "^fallback→.* failed$"},
                    "properties": [{"id": "color", "value": {"mode": "fixed", "fixedColor": "red"}}]},
                   {"matcher": {"id": "byRegexp", "options": "^fallback→.* succeeded$"},

@@ -1542,7 +1542,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "description": "任务终态错误(不含 NSFW,后者计入 warning),按错误码聚合;stage(database/enhancer/executor/gpu)和 model 维度已折叠,需要时用 Explore 按 stage/model 展开。E9999 为兑底错误码。每点约表示 10 分钟新增错误数;无错误时各序列为 0 或无数据,属正常。同池 API 副本先 max 去重。",
+          "description": "任务终态错误(不含 NSFW,后者计入 warning),按错误码聚合;stage(database/enhancer/executor/gpu)和 model 维度已折叠,需要时用 Explore 按 stage/model 展开。E9999 为兜底错误码。每点约表示 10 分钟新增错误数;无错误时各序列为 0 或无数据,属正常。同池 API 副本先 max 去重。",
           "gridPos": {
             "h": 8,
             "w": 12,
@@ -1583,7 +1583,8 @@
               "mode": "multi",
               "sort": "desc"
             }
-          }
+          },
+          "interval": "10m"
         },
         {
           "type": "timeseries",
@@ -1650,7 +1651,8 @@
               "mode": "multi",
               "sort": "desc"
             }
-          }
+          },
+          "interval": "10m"
         },
         {
           "type": "timeseries",
@@ -1679,7 +1681,7 @@
             },
             {
               "refId": "B",
-              "expr": "sum by (namespace,pool,result) (rate(max by (namespace,job,pool,from_model,to_model,result) (phanmovie_enhancer_fallback_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600",
+              "expr": "sum by (namespace,pool,to_model,result) (rate(max by (namespace,job,pool,from_model,to_model,result) (phanmovie_enhancer_fallback_total{namespace=~\"$namespace\"})[$__rate_interval:])) * 600",
               "legendFormat": "fallback→{{pool}} {{to_model}} {{result}}",
               "datasource": {
                 "type": "prometheus",
@@ -1771,7 +1773,8 @@
               "mode": "multi",
               "sort": "desc"
             }
-          }
+          },
+          "interval": "10m"
         }
       ]
     }
