@@ -138,7 +138,7 @@ spec:
         # 0.1.1 起有了分池持久 Counter phanmovie_pool_jobs_finished_total{pool,status},
         # 可以直接报「每池 10 分钟真实新增失败 > 10」(warning → 只进 webhook 群,不电话)。
         # 口径要点:
-        #   · 同池多个 API 副本读同一 DB、报同一值 → 先 max by (namespace,job,pool) 去重,
+        #   · 同池多个 API 副本读同一 DB、报同一值 → 先 max by (namespace,pool) 去重(含跨 job),
         #     再按 pool 取差;两个池(msr_two_stages / ti2vid_two_stages)各自成一条告警。
         #   · 计数器存数据库、跨 Pod 重启单调 → 用 offset 10m 差值而非 rate(),语义就是
         #     「窗口内新增个数」,与 H3QueueFailuresHigh 同风格。
@@ -185,7 +185,7 @@ spec:
             channel: business
           annotations:
             summary: "Phanmovie 10 分钟内保留失败任务净增 {{ $value | printf \"%.0f\" }} 个"
-            description: "全局保留失败任务数在 10 分钟内净增超过 2 个。该值是所有 pool 的共享 DB 汇总,不能按 pool 拆分;Retention 同期清理可能抵消新增失败,因此这不是精确失败事件数,待完成事件 Counter 补齐。"
+            description: "全局保留失败任务数在 10 分钟内净增超过 2 个。该值是所有 pool 的共享 DB 汇总,不能按 pool 拆分;Retention 同期清理可能抵消新增失败,因此这不是精确失败事件数。分池的精确新增数由 PhanmoviePoolFailuresHigh 报(0.1.1 的分池持久 Counter),本规则只作为全局兜底。"
 
         # 最老 ready 任务年龄 > 20 分钟且持续 10 分钟即报(替换旧的 1h/5m 口径:
         # Phanmovie 队列消化快,小时级才发现已经太晚)。当前没有最老 execute 年龄指标,
