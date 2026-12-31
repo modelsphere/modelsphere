@@ -49,6 +49,11 @@ def base(oplog, members=3):
         master_put_start_alloc_failures_total=230,
         master_batch_put_end_items_total=6000, master_batch_put_end_failed_items_total=0,
         master_attempted_evictions_total=60, master_successful_evictions_total=60,
+        # Disk-replica reclaim, counted per BATCH on both counters (the request one
+        # increments once per BatchEvictDiskReplica call, the failure one once per
+        # batch in which any key failed). Healthy: batches flowing, none failing.
+        master_evict_disk_replica_requests_total=600,
+        master_evict_disk_replica_failures_total=0,
         # the single-key API family: disjoint from the batch one, exported at 0 by a
         # batch-only deployment (measured). Present here so a rule that reads the wrong
         # family divides by a real 0 instead of by an absent series, which would be empty
@@ -143,6 +148,16 @@ idle = {a(k): ("c", 0) for k in (G + "items_total", I + "items_total", I + "fail
         I + "object_already_exists_total", "master_put_start_alloc_failures_total",
         "master_batch_put_end_items_total", "master_attempted_evictions_total", "master_successful_evictions_total")}
 sc("clients but no traffic", idle, ["L3NoTraffic"])
+# Most reclaim batches failing: stores that cannot free space at all.
+sc("disk replica reclaim failing", {a("master_evict_disk_replica_failures_total"): ("c", 540)},
+   ["DiskReplicaEvictionFailing"])
+# The benign index race at the ratio measured on a production cluster (304 failing
+# batches against 7614 requests, about 4%). Must NOT fire: "any failure" would have.
+sc("disk replica benign race trickle", {a("master_evict_disk_replica_failures_total"): ("c", 24)})
+# A worker restart shows the new registration before the old liveness record expires,
+# so the count bumps to n+1 and settles back. A max-based baseline would hold that
+# peak for an hour and fire a loss alert on a gain; p90 must not.
+sc("client count bumps on restart then settles", {a("master_active_clients"): 5})
 # A single-key client (put/get rather than put_batch/get_batch) drives only the non-batch
 # counters. Measured on a live master at ~50 put/s and ~110 get/s: every batch counter stayed
 # at 0 and L3NoTraffic fired, which is why the traffic rules now read both families.
