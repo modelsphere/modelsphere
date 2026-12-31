@@ -303,8 +303,8 @@ spec:
         # fire; MooncakeIndexWiped owns that state, and the offline-clients branch stays ungated.
         # Absolute, not proportional. This was "< 0.8 * the 1h peak", which silently loses
         # sensitivity as the cluster grows: with four store workers 20% meant one of them, but
-        # after an expansion to thirteen it takes three leaving to fire, so two can go quietly --
-        # a machine and a half of cache, with nobody woken.
+        # after an expansion to thirteen it takes three leaving to fire, so two can go quietly,
+        # with nobody woken.
         #
         # The baseline is the 90th percentile of the last hour, NOT its max. A max is a sticky
         # high-water mark, and a restart briefly shows BOTH the new registration and the old one
