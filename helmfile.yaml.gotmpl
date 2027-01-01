@@ -324,8 +324,21 @@ releases:
     # is the same constraint as the bootstrap note above, showing up at template
     # time. Use `helmfile diff -l name=cilium` against the live cluster instead,
     # or render with `--state-values-set cilium.serviceMonitors=false`.
-{{- if dig "gatewayAPI" false .Values.cilium }}
+    #
+    # The cluster-name check is attached only while cilium is enabled: presync
+    # also runs on uninstall, and cilium is off by default.
+{{- if or .Values.enabled.cilium (dig "gatewayAPI" false .Values.cilium) }}
     hooks:
+{{- if .Values.enabled.cilium }}
+      - events: ["presync"]
+        showlogs: true
+        command: "sh"
+        args:
+          - cni/cilium-cluster-name-check.sh
+          - {{ .Values.namespaces.cilium | quote }}
+          - {{ .Values.cilium.clusterName | quote }}
+{{- end }}
+{{- if dig "gatewayAPI" false .Values.cilium }}
       # cilium-operator registers its Gateway API controller only if the Gateway
       # API CRDs are present WHEN IT STARTS. Install them afterwards and the
       # operator never picks the feature up: GatewayClass sits at
@@ -340,6 +353,7 @@ releases:
         showlogs: true
         command: "kubectl"
         args: ["get", "crd", "gateways.gateway.networking.k8s.io"]
+{{- end }}
 {{- end }}
 
   # ─────────────────────────────────────────────────────────────────────── storage

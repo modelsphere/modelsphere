@@ -361,8 +361,9 @@ the cluster complete rather than complete-except-for-a-kubectl-step.
 | `kubectl apply --server-side -k observability/prom-stack/dashboards/` | `kube-prometheus-stack` | postsync | `enabled.llmDashboards` |
 | `make -C middleware/cloudnative-pg init-db` (creates the database and its pooler where missing) | `barman-cloud` | postsync | `enabled.cloudnativePg` (**off**) |
 
-Four more hooks are checks rather than manifests, and they fail the release
-rather than fix anything: cilium's presync `kubectl get crd
+Five more hooks are checks rather than manifests, and they fail the release
+rather than fix anything: cilium's presync cluster-name check (only while
+cilium is enabled), cilium's presync `kubectl get crd
 gateways.gateway.networking.k8s.io` (only when `cilium.gatewayAPI`),
 kube-prometheus-stack's presync `kubectl get storageclass <storage.className>`
 (only when `storage.persistence`), cnpg's presync `make preflight`
