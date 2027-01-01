@@ -371,7 +371,13 @@ cloudnativePg:
 # per cluster live here; the stack-wide decisions (kubeProxyReplacement, the
 # Hubble metric set, the envoy connection ceilings) are in the template.
 cilium:
-  clusterName: kubernetes         # must be unique per cluster if they ever peer
+  # Unique per cluster if they ever peer. Hubble's server certificate is
+  # valid for `*.<clusterName>.hubble-grpc.cilium.io`, and the chart keeps
+  # hubble-server-certs and hubble-relay-client-certs, so a different name
+  # fails the presync check. To rename, delete those two Secrets first.
+  # Restart the cilium DaemonSet and hubble-relay after the upgrade: they
+  # read cluster-name only at start.
+  clusterName: kubernetes
   # ⚠️ Cluster Mesh: this cluster still has NO clusterId, so it cannot join a mesh
   #    (0 means "not meshed"). b300 has already taken id 2; uncomment id 1 here
   #    before peering. Unlike on b300, this is a live cluster — setting cluster.id

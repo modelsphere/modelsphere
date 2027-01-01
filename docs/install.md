@@ -262,6 +262,34 @@ A component the cluster has and this repo should not touch has no `enabled` key
 for it -- leave it out of the helmfile's reach, or set the key true and let the
 repo own it from now on.
 
+**`cilium.clusterName` is per cluster.** It defaults to `kubernetes`. Hubble's
+server certificate is valid for `*.<name>.hubble-grpc.cilium.io`, and the chart
+keeps `hubble-server-certs` and `hubble-relay-client-certs`, so a different
+name leaves hubble-relay crash-looping. The cilium release waits, so the apply
+stops with it. Set it to the live name (`namespaces.cilium`, `kube-system`
+unless you changed it):
+
+```bash
+kubectl -n kube-system get cm cilium-config -o jsonpath='{.data.cluster-name}{"\n"}'
+```
+
+To rename, delete both secrets and apply. The check allows the mismatch only
+once both are gone, and the upgrade writes new certificates:
+
+```bash
+kubectl -n kube-system delete secret hubble-server-certs hubble-relay-client-certs
+make helm-apply ENV=<env>
+```
+
+The agent and hubble-relay read `cluster-name` only at start, and this upgrade
+does not roll them. In another terminal, after the upgrade has updated the
+cluster and while the apply is waiting on hubble-relay, restart both. If that
+wait already timed out, restart and run the apply again:
+
+```bash
+kubectl -n kube-system rollout restart ds/cilium deploy/hubble-relay
+```
+
 **Upgrading a stack that is already installed** also needs `make helm-bootstrap
 ENV=<env>` (or `make helm-crds ENV=<env>`) first: helm installs a chart's `crds/`
 only on the first install, so a chart that gained a CRD since the installed

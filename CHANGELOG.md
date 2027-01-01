@@ -21,6 +21,12 @@ The version of the tree is in [`VERSION`](VERSION); releases are tagged `vX.Y.Z`
   pooler where they are missing. `cnpg-pooler-rw` is the documented default address for
   applications.
 
+### Fixed
+
+- **Cilium cluster name.** The cilium release refuses an upgrade whose
+  `cilium.clusterName` differs from the live `cilium-config`, before hubble-relay
+  crash-loops on a certificate for the old name (#117).
+
 ## [0.2.0] - 2026-12-19
 
 Upgrading from 0.1.0 needs a few steps before `make helm-apply`; see
