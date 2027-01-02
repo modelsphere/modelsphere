@@ -20,6 +20,7 @@ Run what the change touches:
 | a playbook or a role | `ansible-playbook --syntax-check`, and `ansible -i inventory.ini.example --list-hosts all` if you touched the inventory contract |
 | `script/*.sh` | `bash -n`, and the script's own test if it has one (`script/test_node_prep_rdma.sh` is the pattern: a fake sysfs tree, no hardware) |
 | the stack's serving path (releases `environments/kind.yaml` installs) | `make test-e2e-kind` — kind, `helmfile -e kind apply` and the specs in [`test/e2e/kind`](test/e2e/kind/README.md); `KIND_PROFILE=cilium` runs them on cilium without kube-proxy. The `e2e-kind` workflow runs both profiles on every pull request |
+| `observability/prom-stack/alerts/`, the channel check, or its tests | `make -C observability/prom-stack rules-channels`. The `alert-channels` workflow runs it on pull requests that change those paths or the workflow |
 | anything a user of the stack would notice | an entry under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) sections. A change that needs action on upgrade gets that step in [`docs/upgrading.md`](docs/upgrading.md); mark it **BREAKING** only if skipping the step loses data or interrupts service |
 | documentation | check that every relative link still resolves, including `#anchors` — moving a section breaks links pointing into it, silently |
 

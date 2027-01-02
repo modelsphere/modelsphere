@@ -2,7 +2,7 @@ VERSION ?= "87.21.0"
 
 # Keep command targets runnable even when a same-named file or directory exists.
 # In particular, dashboards/ is a real directory next to this Makefile.
-.PHONY: diff setup rules rules-dry dashboards dashboards-gen dashboards-dry dashboards-diff rules-test
+.PHONY: diff setup rules rules-dry dashboards dashboards-gen dashboards-dry dashboards-diff rules-test rules-channels
 
 diff:
 	helm diff upgrade --namespace monitoring \
@@ -25,6 +25,12 @@ rules-dry:
 # Needs promtool (ships with Prometheus) and PyYAML. Not in CI yet: see #130.
 rules-test:
 	python3 ./tests/test_rules.py
+
+# Channel must be exactly business or infra when an alert sets it. Omitting it
+# is allowed. PyYAML. CI runs this target (.github/workflows/alert-channels.yaml).
+rules-channels:
+	python3 ./check_alert_channels.py
+	python3 -m unittest discover -s tests -p test_alert_channels.py
 
 # LLM 推理 Grafana dashboard(ConfigMap,label grafana_dashboard=1,由 grafana sidecar 加载,不属于 chart)
 # dashboards/ 下 kustomization.yaml 把每个 JSON 生成一个 ConfigMap。server-side apply 避免
