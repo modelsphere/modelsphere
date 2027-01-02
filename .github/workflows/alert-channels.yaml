@@ -1,0 +1,47 @@
+name: alert-channels
+
+# An alert rule that sets channel must use exactly "business" or "infra".
+# A typo used to be delivered to the webhook's catch-all with no error (#128).
+# Rules that omit channel are allowed. Same Make targets as a local check.
+on:
+  pull_request:
+    paths:
+      - "observability/prom-stack/alerts/**"
+      - "observability/prom-stack/check_alert_channels.py"
+      - "observability/prom-stack/tests/test_alert_channels.py"
+      - "observability/prom-stack/Makefile"
+      - ".github/workflows/alert-channels.yaml"
+      - ".github/workflows/actions.lock"
+  push:
+    branches:
+      - main
+    paths:
+      - "observability/prom-stack/alerts/**"
+      - "observability/prom-stack/check_alert_channels.py"
+      - "observability/prom-stack/tests/test_alert_channels.py"
+      - "observability/prom-stack/Makefile"
+      - ".github/workflows/alert-channels.yaml"
+      - ".github/workflows/actions.lock"
+
+permissions:
+  contents: read
+
+jobs:
+  alert-channels:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install PyYAML
+        # The runner Python is externally managed (PEP 668), so pip install
+        # into it fails. A venv is the install that works.
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv
+          .venv/bin/pip install --disable-pip-version-check PyYAML
+      - name: Check alert channels
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/.venv/bin:$PATH"
+          make -C observability/prom-stack rules-channels
